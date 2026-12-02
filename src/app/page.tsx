@@ -1,13 +1,18 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   LayoutDashboard, Users, Stethoscope, IndianRupee, Plus, ArrowRightLeft,
   Clock, CheckCircle2, PauseCircle, Phone, Calendar, FileText, TrendingUp,
   Search, UserCheck, Settings, Printer, MessageCircle, Download, Activity,
-  X, Menu, Receipt, UserPlus, Building2, ShieldCheck, Sun, Moon, Bell
+  X, Menu, Receipt, UserPlus, Building2, ShieldCheck, Sun, Moon, Bell,
+  LogOut, Wifi, WifiOff, Loader2
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { useClinicData } from '../lib/useClinicData';
+import { historyFromRow, labsFromRow, rxFromRow, type ClinicProfile, type DoctorRow, type VisitRow } from '../lib/clinic-store';
+import AuthGate from '../components/AuthGate';
+import Onboarding from '../components/Onboarding';
 
 interface Doctor {
   id: string;
@@ -66,64 +71,14 @@ const DEFAULT_CLINIC = {
 
 const LAB_OPTIONS = ['CBC', 'Blood Sugar', 'X-Ray', 'Urine R/M', 'Lipid Profile', 'ECG'];
 
-const DEFAULT_DOCTORS: Doctor[] = [
-  { id: 'doc1', name: 'Dr. Sharma', specialty: 'General OPD', regNo: 'MCI-44210', fee: 300, color: 'bg-blue-600', active: true },
-  { id: 'doc2', name: 'Dr. Verma', specialty: 'Orthopedics', regNo: 'MCI-51892', fee: 500, color: 'bg-emerald-600', active: true },
-  { id: 'doc3', name: 'Dr. Khan', specialty: 'Pediatrics', regNo: 'MCI-60341', fee: 400, color: 'bg-violet-600', active: true },
-];
-
-const INITIAL_VISITS: Visit[] = [
-  {
-    id: 'v1', token: 1, name: 'Ramesh Kumar', phone: '9876543210', age: '42', gender: 'M',
-    doctorId: 'doc1', slot: '10:00 AM', status: 'completed', fee: 300, paymentMode: 'UPI', paid: true,
-    bp: '130/85', temp: '100.2°F', weight: '72 kg', spo2: '98%',
-    notes: 'Viral fever, advised plenty of fluids & rest.',
-    rx: [
-      { medicine: 'Tab. Paracetamol 650mg', dosage: '1-0-1 (SOS)', days: '3 days' },
-      { medicine: 'Tab. Pantoprazole 40mg', dosage: '1-0-0 (BF)', days: '5 days' }
-    ],
-    labs: ['CBC'],
-    followUp: '3 days', date: 'Today',
-    history: [{ date: '12 Nov 2026', doctor: 'Dr. Sharma', note: 'BP checkup - advised low salt.' }]
-  },
-  {
-    id: 'v2', token: 2, name: 'Sunita Devi', phone: '9811223344', age: '55', gender: 'F',
-    doctorId: 'doc2', slot: '10:30 AM', status: 'in_consultation', fee: 500, paymentMode: 'Cash', paid: true,
-    bp: '124/80', temp: '98.6°F', weight: '64 kg', spo2: '99%',
-    notes: 'Knee osteoarthritis. Advised physiotherapy.',
-    rx: [{ medicine: 'Tab. Calcium + Vit D3', dosage: '0-1-0', days: '15 days' }],
-    labs: ['X-Ray'],
-    followUp: '1 week', date: 'Today',
-    history: [{ date: '02 Oct 2026', doctor: 'Dr. Verma', note: 'Vitamin D3 + Calcium started.' }]
-  },
-  {
-    id: 'v3', token: 3, name: 'Aarav Gupta', phone: '9988776655', age: '6', gender: 'M',
-    doctorId: 'doc3', slot: 'Walk-in', status: 'waiting', fee: 400, paymentMode: 'Pending', paid: false,
-    bp: '-', temp: '99.4°F', weight: '21 kg', spo2: '98%',
-    notes: 'Dry cough and mild fever since yesterday.',
-    rx: [],
-    labs: [],
-    followUp: '', date: 'Today',
-    history: []
-  },
-  {
-    id: 'v4', token: 4, name: 'Mohd. Bilal', phone: '9765432109', age: '29', gender: 'M',
-    doctorId: 'doc1', slot: '11:00 AM', status: 'waiting', fee: 300, paymentMode: 'UPI', paid: true,
-    bp: '118/76', temp: '98.4°F', weight: '68 kg', spo2: '99%',
-    notes: 'Acidity and gastric discomfort.',
-    rx: [],
-    labs: [],
-    followUp: '', date: 'Today',
-    history: []
-  }
-];
-
 type NavTab = 'dashboard' | 'queue' | 'followups' | 'patients' | 'billing' | 'doctors' | 'settings';
 
 export default function ClinicOSPro() {
+  const data = useClinicData();
+  const store = data.store;
   const [clinic, setClinic] = useState(DEFAULT_CLINIC);
-  const [doctors, setDoctors] = useState<Doctor[]>(DEFAULT_DOCTORS);
-  const [visits, setVisits] = useState<Visit[]>(INITIAL_VISITS);
+  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [visits, setVisits] = useState<Visit[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([
     { id: 'e1', title: 'Receptionist & Nurse Salary (Daily Avg)', amount: 800, category: 'Staff' },
     { id: 'e2', title: 'Electricity & Generator', amount: 250, category: 'Utility' },
@@ -146,90 +101,178 @@ export default function ClinicOSPro() {
   const [rxInput, setRxInput] = useState({ medicine: '', dosage: '1-0-1', days: '5 days' });
   const [newExpense, setNewExpense] = useState({ title: '', amount: '', category: 'Clinic' });
   const [newDoc, setNewDoc] = useState({ name: '', specialty: '', regNo: '', fee: '300' });
+  const [members, setMembers] = useState<{ member_user_id: string; member_email: string; member_role: string }[]>([]);
+  const [invite, setInvite] = useState({ email: '', role: 'reception' });
+  const [inviteMsg, setInviteMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  /* ---------------------------------------------------------------- sync */
+  // Row <-> UI mapping. Every write goes to Supabase; realtime brings it back.
+  const mapDoctor = (d: DoctorRow): Doctor => ({
+    id: d.id,
+    name: d.name,
+    specialty: d.specialty,
+    regNo: d.reg_no ?? '',
+    fee: d.fee,
+    color: d.color ?? 'bg-blue-600',
+    active: d.active !== false,
+  });
+
+  const mapVisit = (v: VisitRow): Visit => ({
+    id: v.id,
+    token: v.token,
+    name: v.patient_name,
+    phone: v.phone,
+    age: v.age ?? '-',
+    gender: ((v.gender as Visit['gender']) || 'M'),
+    doctorId: v.doctor_id ?? '',
+    slot: v.slot ?? 'Walk-in',
+    status: (v.status as Visit['status']) || 'waiting',
+    fee: v.fee,
+    paymentMode: ((v.payment_mode as Visit['paymentMode']) || 'Pending'),
+    paid: Boolean(v.paid),
+    bp: v.bp ?? '',
+    temp: v.temp ?? '',
+    weight: v.weight ?? '',
+    spo2: v.spo2 ?? '',
+    notes: v.notes ?? '',
+    rx: rxFromRow(v.rx),
+    labs: labsFromRow(v.labs),
+    followUp: v.follow_up ?? '',
+    date: v.visit_date ?? 'Today',
+    history: historyFromRow(v.history),
+  });
+
+  const hydrate = useCallback(() => {
+    if (data.clinic) {
+      setClinic({
+        name: data.clinic.name,
+        address: data.clinic.address,
+        phone: data.clinic.phone,
+        reviewUrl: data.clinic.reviewUrl,
+      });
+    }
+    setDoctors(data.doctors.map(mapDoctor));
+    setVisits(data.visits.map(mapVisit));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.clinic, data.doctors, data.visits]);
+
+  // Hydrate UI state from the live feed (deferred: syncing inside the effect
+  // body would cascade renders).
+  useEffect(() => {
+    const id = setTimeout(hydrate, 0);
+    return () => clearTimeout(id);
+  }, [hydrate]);
+
+  // Keep the open drawer in sync when a colleague edits the same visit
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (!selectedVisit) return;
+      const fresh = data.visits.find(v => v.id === selectedVisit.id);
+      if (!fresh) {
+        setSelectedVisit(null);
+        return;
+      }
+      const mapped = mapVisit(fresh);
+      if (JSON.stringify(mapped) !== JSON.stringify(selectedVisit)) setSelectedVisit(mapped);
+    }, 0);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.visits]);
+
+  // Rooms / ownership. Owner sees every doctor's queue.
+  const ownerEmail = data.session?.email?.toLowerCase();
+  const isOwner = Boolean(
+    ownerEmail && (data.clinic?.ownerEmail ?? '').toLowerCase() === ownerEmail
+  );
+  const actingRole = role === 'owner' && !isOwner ? 'reception' : role;
 
   useEffect(() => {
-    const sv = localStorage.getItem('clinicos_pro_visits');
-    const sc = localStorage.getItem('clinicos_pro_clinic');
-    const sd = localStorage.getItem('clinicos_pro_docs');
-    if (sv) {
-      const parsed = JSON.parse(sv).map((v: Partial<Visit>) => ({
-        ...v,
-        rx: v.rx || [],
-        labs: v.labs || [],
-        slot: v.slot || 'Walk-in',
-        history: v.history || [],
-      }));
-      setVisits(parsed);
-    }
-    if (sc) setClinic(JSON.parse(sc));
-    if (sd) setDoctors(JSON.parse(sd));
-  }, []);
+    if (!store || !data.clinicId || !isOwner) return;
+    void store.listMembers(data.clinicId).then(setMembers);
+  }, [store, data.clinicId, isOwner, activeTab]);
 
-  useEffect(() => { localStorage.setItem('clinicos_pro_visits', JSON.stringify(visits)); }, [visits]);
-  useEffect(() => { localStorage.setItem('clinicos_pro_clinic', JSON.stringify(clinic)); }, [clinic]);
-  useEffect(() => { localStorage.setItem('clinicos_pro_docs', JSON.stringify(doctors)); }, [doctors]);
+  const persistClinic = (patch: Partial<ClinicProfile>) => {
+    if (!store || !data.clinicId) return;
+    void store.updateClinic(data.clinicId, patch);
+  };
 
-  // Switch tab automatically if doctor or receptionist logs in
-  useEffect(() => {
-    if (role !== 'owner' && (activeTab === 'dashboard' || activeTab === 'billing' || activeTab === 'doctors' || activeTab === 'settings')) {
-      setActiveTab('queue');
-    }
-  }, [role, activeTab]);
+  const notify = (error?: string) => {
+    if (!error) return;
+    console.error('[clinicos]', error);
+    if (typeof window !== 'undefined') window.alert(error);
+  };
 
-  const handleAddVisit = (e: React.FormEvent) => {
+  const handleAddVisit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!store || !data.clinicId) return;
     if (!newVisit.name || !newVisit.phone) return;
     const doc = doctors.find(d => d.id === newVisit.doctorId);
-    const nextToken = visits.length > 0 ? Math.max(...visits.map(v => v.token)) + 1 : 1;
-    const entry: Visit = {
-      id: 'v' + Date.now(),
-      token: nextToken,
-      name: newVisit.name,
+    const { error } = await store.createVisit(data.clinicId, {
+      doctorId: newVisit.doctorId,
+      patientName: newVisit.name,
       phone: newVisit.phone,
       age: newVisit.age || '-',
       gender: newVisit.gender,
-      doctorId: newVisit.doctorId,
       slot: newVisit.slot,
-      status: 'waiting',
       fee: doc ? doc.fee : 300,
-      paymentMode: newVisit.paid ? newVisit.paymentMode : 'Pending',
       paid: newVisit.paid,
+      paymentMode: newVisit.paymentMode,
       bp: newVisit.bp,
       temp: newVisit.temp,
       weight: newVisit.weight,
       spo2: newVisit.spo2,
       notes: newVisit.notes,
-      rx: [],
-      labs: [],
-      followUp: '',
-      date: 'Today',
-      history: []
-    };
-    setVisits([...visits, entry]);
+    });
+    if (error) {
+      notify(error);
+      return;
+    }
+    await data.refresh();
     setNewVisit({
       name: '', phone: '', age: '', gender: 'M',
-      doctorId: role === 'owner' ? doctors[0]?.id || 'doc1' : role,
+      doctorId: actingRole === 'owner' ? doctors[0]?.id || '' : actingRole,
       slot: 'Walk-in',
       paymentMode: 'Cash', paid: true, bp: '', temp: '', weight: '', spo2: '', notes: ''
     });
     setShowAddModal(false);
   };
 
+  // Optimistic UI update + write-through to Supabase.
   const updateVisit = (id: string, updates: Partial<Visit>) => {
     setVisits(prev => prev.map(v => v.id === id ? { ...v, ...updates } : v));
     if (selectedVisit && selectedVisit.id === id) {
       setSelectedVisit(prev => prev ? { ...prev, ...updates } : null);
     }
+    if (!store) return;
+
+    const patch: Record<string, unknown> = {};
+    if (updates.name !== undefined) patch.patient_name = updates.name;
+    if (updates.phone !== undefined) patch.phone = updates.phone;
+    if (updates.age !== undefined) patch.age = updates.age;
+    if (updates.gender !== undefined) patch.gender = updates.gender;
+    if (updates.doctorId !== undefined) patch.doctor_id = updates.doctorId || null;
+    if (updates.slot !== undefined) patch.slot = updates.slot;
+    if (updates.status !== undefined) patch.status = updates.status;
+    if (updates.fee !== undefined) patch.fee = updates.fee;
+    if (updates.paymentMode !== undefined) patch.payment_mode = updates.paymentMode;
+    if (updates.paid !== undefined) patch.paid = updates.paid;
+    if (updates.bp !== undefined) patch.bp = updates.bp;
+    if (updates.temp !== undefined) patch.temp = updates.temp;
+    if (updates.weight !== undefined) patch.weight = updates.weight;
+    if (updates.spo2 !== undefined) patch.spo2 = updates.spo2;
+    if (updates.notes !== undefined) patch.notes = updates.notes;
+    if (updates.rx !== undefined) patch.rx = updates.rx;
+    if (updates.labs !== undefined) patch.labs = updates.labs;
+    if (updates.followUp !== undefined) patch.follow_up = updates.followUp;
+    if (updates.history !== undefined) patch.history = updates.history;
+    if (Object.keys(patch).length) void store.updateVisit(id, patch).then(r => notify(r.error));
   };
 
   const callNextForDoctor = (docId: string) => {
     const current = visits.find(v => v.doctorId === docId && v.status === 'in_consultation');
     const next = visits.find(v => v.doctorId === docId && v.status === 'waiting');
-    setVisits(prev => prev.map(v => {
-      if (current && v.id === current.id) return { ...v, status: 'completed' };
-      if (next && v.id === next.id) return { ...v, status: 'in_consultation' };
-      return v;
-    }));
+    if (current) updateVisit(current.id, { status: 'completed' });
+    if (next) updateVisit(next.id, { status: 'in_consultation' });
   };
 
   const transferDoctor = (visitId: string, targetDocId: string) => {
@@ -242,6 +285,49 @@ export default function ClinicOSPro() {
     ];
     updateVisit(visitId, { doctorId: targetDocId, status: 'waiting', history: updatedHistory });
     setSelectedVisit(null);
+  };
+
+  const rebookVisit = async (v: Visit) => {
+    if (!store || !data.clinicId) return;
+    const doc = doctors.find(d => d.id === v.doctorId);
+    const { error } = await store.createVisit(data.clinicId, {
+      doctorId: v.doctorId,
+      patientName: v.name,
+      phone: v.phone,
+      age: v.age,
+      gender: v.gender,
+      slot: 'Walk-in',
+      fee: doc ? doc.fee : v.fee,
+      paid: false,
+      paymentMode: 'Pending',
+      bp: '', temp: '', weight: '', spo2: '', notes: '',
+    });
+    if (error) {
+      notify(error);
+      return;
+    }
+    const fresh = (await store.loadVisits(data.clinicId)).slice(-1)[0];
+    if (fresh && v.notes) {
+      // carry the previous note into the new visit's history
+      void store.updateVisit(fresh.id, {
+        history: [
+          { date: 'Previous Visit', doctor: doc?.name || 'Doctor', note: v.notes || 'Follow-up' },
+          ...v.history,
+        ],
+      });
+    }
+    await data.refresh();
+    setActiveTab('queue');
+  };
+
+  const saveClinicField = (patch: Partial<typeof DEFAULT_CLINIC>) => {
+    setClinic(prev => ({ ...prev, ...patch }));
+    const mapped: Partial<ClinicProfile> = {};
+    if (patch.name !== undefined) mapped.name = patch.name;
+    if (patch.address !== undefined) mapped.address = patch.address;
+    if (patch.phone !== undefined) mapped.phone = patch.phone;
+    if (patch.reviewUrl !== undefined) mapped.reviewUrl = patch.reviewUrl;
+    persistClinic(mapped);
   };
 
   const exportCSV = () => {
@@ -274,7 +360,7 @@ export default function ClinicOSPro() {
   const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
 
   const filteredVisits = visits.filter(v => {
-    const matchesRole = role === 'owner' || role === 'reception' ? true : v.doctorId === role;
+    const matchesRole = actingRole === 'owner' || actingRole === 'reception' ? true : v.doctorId === actingRole;
     const matchesSearch = v.name.toLowerCase().includes(search.toLowerCase()) || v.phone.includes(search);
     return matchesRole && matchesSearch;
   });
@@ -290,6 +376,43 @@ export default function ClinicOSPro() {
     { id: 'doctors', label: 'Doctors & Staff', icon: <UserPlus className="w-4 h-4" />, ownerOnly: true },
     { id: 'settings', label: 'Clinic Settings', icon: <Settings className="w-4 h-4" />, ownerOnly: true },
   ];
+
+  /* ------------------------------------------------------------ gating */
+  if (!isSupabaseConfigured || !store) {
+    return (
+      <div className="glass-bg min-h-screen flex items-center justify-center p-6 text-center">
+        <div className="max-w-md text-slate-200">
+          <ShieldCheck className="w-8 h-8 mx-auto mb-3 text-amber-300" />
+          <h1 className="font-bold text-lg text-white">Supabase configure karein</h1>
+          <p className="mt-1 text-sm">
+            <code>NEXT_PUBLIC_SUPABASE_URL</code> aur <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> set
+            karke app reload karein.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (data.loading) {
+    return (
+      <div className="glass-bg min-h-screen flex items-center justify-center text-slate-300">
+        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> ClinicOS load ho raha hai…
+      </div>
+    );
+  }
+
+  if (!data.session) return <AuthGate store={store} />;
+
+  if (data.clinics.length === 0) {
+    return (
+      <Onboarding
+        store={store}
+        email={data.session.email}
+        onDone={async () => {}}
+        onSignOut={() => void data.signOut()}
+      />
+    );
+  }
 
   return (
     <div className={`min-h-screen flex transition-colors duration-200 glass-bg pb-20 lg:pb-0 ${darkMode ? 'dark-theme text-slate-100' : 'text-slate-900'}`}>
@@ -393,7 +516,7 @@ export default function ClinicOSPro() {
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {navItems
-            .filter(item => !item.ownerOnly || role === 'owner')
+            .filter(item => !item.ownerOnly || actingRole === 'owner')
             .map(item => (
               <button
                 key={item.id}
@@ -410,9 +533,36 @@ export default function ClinicOSPro() {
             ))}
         </nav>
 
-        {/* Role Switcher in Sidebar Footer */}
-        <div className="p-4 border-t border-slate-800">
-          <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 block mb-2">
+        {/* Signed-in staff + live sync state */}
+        <div className="p-4 border-t border-slate-800 space-y-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-full bg-blue-600/20 border border-blue-500/40 grid place-items-center text-xs font-bold text-blue-300 uppercase">
+              {(data.session?.email || '?').slice(0, 2)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-semibold text-white truncate">{data.session?.email}</p>
+              <p className="text-[10px] text-slate-400">{isOwner ? 'Clinic owner' : 'Staff access'}</p>
+            </div>
+            <button
+              onClick={() => void data.signOut()}
+              title="Sign out"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[10px] font-semibold">
+            {data.conn === 'live' ? (
+              <><Wifi className="w-3.5 h-3.5 text-emerald-400" /><span className="text-emerald-400">Live sync on</span></>
+            ) : data.conn === 'connecting' ? (
+              <><Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin" /><span className="text-amber-400">Connecting…</span></>
+            ) : (
+              <><WifiOff className="w-3.5 h-3.5 text-slate-400" /><span className="text-slate-400">Offline — retrying</span></>
+            )}
+          </div>
+
+          <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 block mb-1">
             Switch Active Role
           </label>
           <select
@@ -420,7 +570,7 @@ export default function ClinicOSPro() {
             onChange={(e) => { setRole(e.target.value); setSelectedVisit(null); }}
             className="w-full bg-slate-800 text-white text-xs font-semibold px-3 py-2 rounded-xl border border-slate-700 focus:outline-none"
           >
-            <option value="owner">Owner / Admin</option>
+            <option value="owner" disabled={!isOwner}>Owner / Admin{isOwner ? '' : ' (owner only)'}</option>
             <option value="reception">Receptionist (Front Desk)</option>
             {doctors.map(d => (
               <option key={d.id} value={d.id}>{d.name} ({d.specialty})</option>
@@ -442,7 +592,7 @@ export default function ClinicOSPro() {
             <div>
               <h2 className="font-bold text-slate-900 text-lg capitalize">
                 {activeTab === 'dashboard' ? 'Owner Command Center' :
-                 activeTab === 'queue' ? (role === 'owner' ? 'Live OPD Queue' : role === 'reception' ? 'Reception Front Desk' : `${activeDoc?.name}'s Desk`) :
+                 activeTab === 'queue' ? (actingRole === 'owner' ? 'Live OPD Queue' : actingRole === 'reception' ? 'Reception Front Desk' : `${activeDoc?.name}'s Desk`) :
                  activeTab === 'followups' ? 'Follow-up Reminders' :
                  activeTab === 'patients' ? 'Patient Directory' :
                  activeTab === 'billing' ? 'Billing & Hisaab' :
@@ -473,7 +623,7 @@ export default function ClinicOSPro() {
             </button>
             <button
               onClick={() => {
-                setNewVisit(prev => ({ ...prev, doctorId: role === 'owner' ? doctors[0]?.id || 'doc1' : role }));
+                setNewVisit(prev => ({ ...prev, doctorId: actingRole === 'owner' ? doctors[0]?.id || '' : actingRole }));
                 setShowAddModal(true);
               }}
               className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition"
@@ -486,7 +636,7 @@ export default function ClinicOSPro() {
 
         <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
           {/* TAB 1: OWNER DASHBOARD */}
-          {activeTab === 'dashboard' && role === 'owner' && (
+          {activeTab === 'dashboard' && actingRole === 'owner' && (
             <div className="space-y-6">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
@@ -629,7 +779,7 @@ export default function ClinicOSPro() {
           {/* TAB 2: OPD QUEUE */}
           {activeTab === 'queue' && (
             <div className="space-y-6">
-              {role !== 'owner' && activeDoc && (
+              {actingRole !== 'owner' && activeDoc && (
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold text-white ${activeDoc.color}`}>
@@ -886,21 +1036,7 @@ export default function ClinicOSPro() {
                               <MessageCircle className="w-3.5 h-3.5" /> Remind
                             </button>
                             <button
-                              onClick={() => {
-                                const nextToken = visits.length > 0 ? Math.max(...visits.map(x => x.token)) + 1 : 1;
-                                const rebooked: Visit = {
-                                  ...v,
-                                  id: 'v' + Date.now(),
-                                  token: nextToken,
-                                  status: 'waiting',
-                                  paid: false,
-                                  paymentMode: 'Pending',
-                                  followUp: '',
-                                  history: [{ date: 'Previous Visit', doctor: doc?.name || 'Doctor', note: v.notes || 'Follow-up' }, ...v.history]
-                                };
-                                setVisits([...visits, rebooked]);
-                                setActiveTab('queue');
-                              }}
+                              onClick={() => void rebookVisit(v)}
                               className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5"
                             >
                               <Plus className="w-3.5 h-3.5" /> Re-Book Token
@@ -946,7 +1082,7 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 4: BILLING & HISAAB */}
-          {activeTab === 'billing' && role === 'owner' && (
+          {activeTab === 'billing' && actingRole === 'owner' && (
             <div className="space-y-4">
               <div className="flex justify-between items-center">
                 <div className="flex gap-2">
@@ -995,7 +1131,7 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 5: DOCTORS & STAFF */}
-          {activeTab === 'doctors' && role === 'owner' && (
+          {activeTab === 'doctors' && actingRole === 'owner' && (
             <div className="grid md:grid-cols-2 gap-6">
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                 <h3 className="font-bold text-slate-900">Active Clinic Doctors</h3>
@@ -1018,10 +1154,21 @@ export default function ClinicOSPro() {
                   <input type="number" placeholder="OPD Fee (₹)" value={newDoc.fee} onChange={e => setNewDoc({ ...newDoc, fee: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
                 </div>
                 <button
-                  onClick={() => {
-                    if (!newDoc.name) return;
-                    setDoctors([...doctors, { id: 'doc' + Date.now(), name: newDoc.name, specialty: newDoc.specialty || 'OPD', regNo: newDoc.regNo || 'MCI-000', fee: Number(newDoc.fee) || 300, color: 'bg-indigo-600', active: true }]);
+                  onClick={async () => {
+                    if (!newDoc.name || !store || !data.clinicId) return;
+                    const { error } = await store.addDoctor(data.clinicId, {
+                      name: newDoc.name,
+                      specialty: newDoc.specialty || 'OPD',
+                      regNo: newDoc.regNo || 'MCI-000',
+                      fee: Number(newDoc.fee) || 300,
+                      color: 'bg-indigo-600',
+                    });
+                    if (error) {
+                      notify(error);
+                      return;
+                    }
                     setNewDoc({ name: '', specialty: '', regNo: '', fee: '300' });
+                    await data.refresh();
                   }}
                   className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold"
                 >
@@ -1032,25 +1179,98 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 6: CLINIC SETTINGS */}
-          {activeTab === 'settings' && role === 'owner' && (
+          {activeTab === 'settings' && actingRole === 'owner' && (
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-xl space-y-4">
               <div className="flex items-center gap-2 font-bold text-slate-900"><Building2 className="w-5 h-5 text-blue-600" /> White-Label Clinic Profile</div>
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">Clinic Name</label>
-                <input value={clinic.name} onChange={e => setClinic({ ...clinic, name: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                <input value={clinic.name} onChange={e => saveClinicField({ name: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">Address</label>
-                <input value={clinic.address} onChange={e => setClinic({ ...clinic, address: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                <input value={clinic.address} onChange={e => saveClinicField({ address: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">Phone</label>
-                <input value={clinic.phone} onChange={e => setClinic({ ...clinic, phone: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                <input value={clinic.phone} onChange={e => saveClinicField({ phone: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">Google Review Link (Included in WhatsApp)</label>
-                <input value={clinic.reviewUrl} onChange={e => setClinic({ ...clinic, reviewUrl: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                <input value={clinic.reviewUrl} onChange={e => saveClinicField({ reviewUrl: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               </div>
+            </div>
+          )}
+
+          {/* STAFF ACCESS (owner only) */}
+          {activeTab === 'settings' && actingRole === 'owner' && (
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-xl space-y-4">
+              <div className="flex items-center gap-2 font-bold text-slate-900">
+                <ShieldCheck className="w-5 h-5 text-emerald-600" /> Staff Access
+              </div>
+              <p className="text-xs text-slate-500">
+                Staff pehle isi email se account banayein, phir yahan se access dein. Unhe aapki
+                clinic ka queue turant dikhne lagega.
+              </p>
+
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {members.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">Loading…</p>}
+                {members.map(m => (
+                  <div key={m.member_user_id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate">{m.member_email}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-medium text-slate-600">{m.member_role}</span>
+                    {m.member_user_id === data.session?.userId ? (
+                      <span className="text-[11px] text-slate-400">you</span>
+                    ) : (
+                      <button
+                        onClick={async () => {
+                          if (!store || !data.clinicId) return;
+                          const { error } = await store.removeMember(data.clinicId, m.member_user_id);
+                          if (error) { notify(error); return; }
+                          setMembers(await store.listMembers(data.clinicId));
+                        }}
+                        className="text-xs text-rose-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-end gap-2">
+                <input
+                  type="email"
+                  placeholder="doctor@clinic.com"
+                  value={invite.email}
+                  onChange={e => setInvite({ ...invite, email: e.target.value })}
+                  className="flex-1 min-w-[12rem] px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                />
+                <select
+                  value={invite.role}
+                  onChange={e => setInvite({ ...invite, role: e.target.value })}
+                  className="px-2 py-2 border border-slate-200 rounded-xl text-sm"
+                >
+                  {['reception', 'doctor', 'staff', 'owner'].map(r => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={async () => {
+                    if (!store || !data.clinicId || !invite.email) return;
+                    const { error } = await store.addMember(data.clinicId, invite.email.trim(), invite.role);
+                    if (error) { setInviteMsg({ ok: false, text: error }); return; }
+                    setInviteMsg({ ok: true, text: `${invite.email.trim()} ko access mil gaya.` });
+                    setInvite({ email: '', role: invite.role });
+                    setMembers(await store.listMembers(data.clinicId));
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+                >
+                  Grant access
+                </button>
+              </div>
+              {inviteMsg && (
+                <p className={`text-sm ${inviteMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{inviteMsg.text}</p>
+              )}
             </div>
           )}
         </main>
@@ -1107,7 +1327,7 @@ export default function ClinicOSPro() {
         darkMode ? 'bg-slate-900/85 border-slate-800 text-slate-400' : 'bg-white/85 border-slate-200 text-slate-500'
       }`}>
         {navItems
-          .filter(item => !item.ownerOnly || role === 'owner')
+          .filter(item => !item.ownerOnly || actingRole === 'owner')
           .slice(0, 5)
           .map(item => (
             <button
