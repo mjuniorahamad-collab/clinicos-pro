@@ -127,6 +127,8 @@ export type ClinicStore = {
   ): Promise<{ error?: string; needsConfirm?: boolean; signedIn?: boolean }>;
   signOut(): Promise<void>;
   resetPassword(email: string): Promise<{ error?: string; sent?: boolean }>;
+  updatePassword(password: string): Promise<{ error?: string }>;
+  onPasswordRecovery(cb: () => void): () => void;
   onAuthChange(cb: (session: Session | null) => void): () => void;
   getSession(): Promise<Session | null>;
 
@@ -238,6 +240,23 @@ export function createClinicStore(): ClinicStore | null {
 
     async signOut() {
       await db.auth.signOut();
+    },
+
+    async updatePassword(password) {
+      const { error } = await db.auth.updateUser({ password });
+      return error ? { error: error.message } : {};
+    },
+
+    /**
+     * Supabase fires PASSWORD_RECOVERY when the reset link lands with a recovery
+     * token. The app must show "set a new password" — signing them straight in
+     * would leave them with the password they forgot.
+     */
+    onPasswordRecovery(cb) {
+      const { data } = db.auth.onAuthStateChange((event) => {
+        if (event === 'PASSWORD_RECOVERY') cb();
+      });
+      return () => data.subscription.unsubscribe();
     },
 
     async resetPassword(email) {

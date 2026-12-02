@@ -13,6 +13,7 @@ import { useClinicData } from '../lib/useClinicData';
 import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type VisitRow } from '../lib/clinic-store';
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
+import PasswordRecovery from '../components/PasswordRecovery';
 
 interface Doctor {
   id: string;
@@ -87,6 +88,9 @@ export default function ClinicOSPro() {
   const [vitalsDraft, setVitalsDraft] = useState({ bp: '', temp: '', weight: '', spo2: '', notes: '' });
   const [clinicDraft, setClinicDraft] = useState({ name: '', address: '', phone: '', reviewUrl: '' });
   const [banner, setBanner] = useState<{ tone: 'error' | 'ok'; text: string } | null>(null);
+  // A reset link creates a temporary session; until the password is replaced
+  // the user must not reach the dashboard.
+  const [recovering, setRecovering] = useState(false);
   // True while the owner has unsaved edits in Clinic Settings.
   const clinicDirtyRef = React.useRef(false);
 
@@ -210,6 +214,11 @@ export default function ClinicOSPro() {
   };
 
   // Load errors from the feed become a dismissible banner, not a blank list.
+  useEffect(() => {
+    if (!store) return;
+    return store.onPasswordRecovery(() => setRecovering(true));
+  }, [store]);
+
   useEffect(() => {
     if (!data.error) return;
     const id = setTimeout(() => setBanner({ tone: 'error', text: data.error! }), 0);
@@ -489,6 +498,18 @@ export default function ClinicOSPro() {
       <div className="glass-bg grid min-h-dvh w-full place-items-center text-slate-300">
         <Loader2 className="w-5 h-5 mr-2 animate-spin" /> ClinicOS load ho raha hai…
       </div>
+    );
+  }
+
+  if (recovering && store) {
+    return (
+      <PasswordRecovery
+        store={store}
+        onDone={async () => {
+          setRecovering(false);
+          await data.signOut();
+        }}
+      />
     );
   }
 
