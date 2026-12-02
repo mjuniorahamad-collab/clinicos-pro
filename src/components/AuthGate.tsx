@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Activity, ShieldCheck, Stethoscope, Users } from 'lucide-react';
 import type { ClinicStore } from '@/lib/clinic-store';
 
-type Mode = 'signin' | 'signup';
+type Mode = 'signin' | 'signup' | 'forgot';
 
 export default function AuthGate({ store }: { store: ClinicStore }) {
   const [mode, setMode] = useState<Mode>('signin');
@@ -20,6 +20,25 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
     setBusy(true);
     setError(null);
     setNotice(null);
+
+    if (mode === 'forgot') {
+      if (!email.trim()) {
+        setError('Pehle apna email daalein, phir "Password bhejein" dabayein.');
+        setBusy(false);
+        return;
+      }
+      const { error: resetError, sent } = await store.resetPassword(email);
+      setBusy(false);
+      if (resetError) {
+        setError(friendly(resetError));
+        return;
+      }
+      if (sent) {
+        setNotice('Reset link aapke email par bhej diya gaya hai. Inbox (aur spam) check karein.');
+        setMode('signin');
+      }
+      return;
+    }
 
     if (mode === 'signup') {
       const { error, needsConfirm } = await store.signUp(email, password);
@@ -65,7 +84,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
           onSubmit={submit}
           className="space-y-4 rounded-2xl border border-white/15 bg-white/10 p-5 shadow-2xl backdrop-blur-xl"
         >
-          <div className="flex rounded-xl bg-black/25 p-1 text-sm">
+          <div className={`flex rounded-xl bg-black/25 p-1 text-sm ${mode === 'forgot' ? 'hidden' : ''}`}>
             {(['signin', 'signup'] as const).map((m) => (
               <button
                 key={m}
@@ -97,12 +116,12 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
             />
           </label>
 
-          <label className="block text-sm text-slate-200">
+          <label className={`block text-sm text-slate-200 ${mode === 'forgot' ? 'hidden' : ''}`}>
             <span className="mb-1 block font-medium">Password</span>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
-                required
+                required={mode !== 'forgot'}
                 minLength={6}
                 autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                 value={password}
@@ -140,7 +159,21 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
               ? 'Please wait…'
               : mode === 'signin'
                 ? 'Sign in'
-                : 'Create account'}
+                : mode === 'signup'
+                  ? 'Create account'
+                  : 'Password reset link bhejein'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === 'forgot' ? 'signin' : 'forgot');
+              setError(null);
+              setNotice(null);
+            }}
+            className="w-full text-center text-[11px] font-semibold text-slate-300 underline-offset-2 hover:text-white hover:underline"
+          >
+            {mode === 'forgot' ? 'Sign in par wapas jaayein' : 'Password bhool gaye?'}
           </button>
 
           <div className="space-y-1 text-center text-[11px] leading-relaxed text-slate-400">

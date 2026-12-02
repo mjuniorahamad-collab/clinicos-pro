@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createClinicStore,
+  type ClinicMemberRow,
   type ClinicProfile,
   type ClinicStore,
   type DoctorRow,
+  type ExpenseRow,
   type Session,
   type SyncState,
   type VisitRow,
@@ -21,6 +23,11 @@ export type ClinicData = {
   clinic: ClinicProfile | null;
   doctors: DoctorRow[];
   visits: VisitRow[];
+  expenses: ExpenseRow[];
+  members: ClinicMemberRow[];
+  /** Last non-fatal load failure, surfaced in the UI instead of an empty list. */
+  error: string | null;
+  clearError: () => void;
   conn: SyncState;
   refresh: () => Promise<void>;
   reloadClinics: () => Promise<void>;
@@ -41,6 +48,9 @@ export function useClinicData(): ClinicData {
   const [clinicId, setClinicId] = useState<string | null>(null);
   const [doctors, setDoctors] = useState<DoctorRow[]>([]);
   const [visits, setVisits] = useState<VisitRow[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [members, setMembers] = useState<ClinicMemberRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [conn, setConn] = useState<SyncState>('connecting');
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -66,12 +76,20 @@ export function useClinicData(): ClinicData {
   /* --------------------------------------------------------------- data */
   const refresh = useCallback(async () => {
     if (!store || !activeClinicId) return;
-    const [nextDoctors, nextVisits] = await Promise.all([
+    const [nextDoctors, nextVisits, nextExpenses, nextMembers] = await Promise.all([
       store.loadDoctors(activeClinicId),
       store.loadVisits(activeClinicId),
+      store.loadExpenses(activeClinicId),
+      store.listMembers(activeClinicId),
     ]);
     setDoctors(nextDoctors);
     setVisits(nextVisits);
+    setExpenses(nextExpenses.rows);
+    setMembers(nextMembers.rows);
+
+    // Never let a failed read look like "the clinic has no patients today".
+    const failure = nextExpenses.error ?? nextMembers.error;
+    setError(failure ?? null);
   }, [store, activeClinicId]);
 
   const refreshSoon = useCallback(() => {
@@ -140,7 +158,12 @@ export function useClinicData(): ClinicData {
     setClinicId(null);
     setDoctors([]);
     setVisits([]);
+    setExpenses([]);
+    setMembers([]);
+    setError(null);
   }, [store]);
+
+  const clearError = useCallback(() => setError(null), []);
 
   return {
     store,
@@ -152,6 +175,10 @@ export function useClinicData(): ClinicData {
     clinic: clinics.find((c) => c.id === clinicId) ?? clinics[0] ?? null,
     doctors,
     visits,
+    expenses,
+    members,
+    error,
+    clearError,
     conn,
     refresh,
     reloadClinics: async () => {
