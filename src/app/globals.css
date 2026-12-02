@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+main > div {
+  animation: fadeUp 0.25s ease-out;
+}
+
+/* Deep Emerald & Indigo Glassmorphism (Matching Reference) */
+.glass-bg {
+  background: radial-gradient(circle at 15% 20%, rgba(16, 185, 129, 0.22), transparent 40%),
+              radial-gradient(circle at 85% 15%, rgba(99, 102, 241, 0.22), transparent 40%),
+              radial-gradient(circle at 75% 85%, rgba(6, 182, 212, 0.18), transparent 45%),
+              linear-gradient(135deg, #041118 0%, #091e28 50%, #0b1326 100%) !important;
+  color: #f1f5f9 !important;
+}
+
+.bg-white, aside {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+  backdrop-filter: blur(24px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(150%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #f8fafc !important;
+}
+
+.bg-slate-50, .bg-slate-100 {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+  color: #e2e8f0 !important;
+}
+
+.border-slate-200, .border-slate-100, .border-slate-800 {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+.text-slate-900, .text-slate-800, .text-slate-700 {
+  color: #f8fafc !important;
+}
+
+.text-slate-600, .text-slate-500, .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+input, select, textarea {
+  background-color: rgba(15, 23, 42, 0.55) !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+}
+
+.shadow-sm {
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35) !important;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.shadow-sm:hover {
+  transform: translateY(-2px);
+  border-color: rgba(16, 185, 129, 0.4) !important;
+  box-shadow: 0 14px 36px rgba(16, 185, 129, 0.12) !important;
+}
