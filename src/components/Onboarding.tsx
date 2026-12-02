@@ -36,7 +36,7 @@ export default function Onboarding({
   }
 
   return (
-    <div className="glass-bg min-h-screen flex items-center justify-center p-4">
+    <div className="glass-bg grid min-h-dvh w-full place-items-center p-4">
       <div className="w-full max-w-lg">
         <div className="mb-4 flex items-center justify-between text-xs text-slate-300">
           <span className="truncate">{email}</span>

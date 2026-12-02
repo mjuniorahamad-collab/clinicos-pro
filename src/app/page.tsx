@@ -380,7 +380,7 @@ export default function ClinicOSPro() {
   /* ------------------------------------------------------------ gating */
   if (!isSupabaseConfigured || !store) {
     return (
-      <div className="glass-bg min-h-screen flex items-center justify-center p-6 text-center">
+      <div className="glass-bg grid min-h-dvh w-full place-items-center p-6 text-center">
         <div className="max-w-md text-slate-200">
           <ShieldCheck className="w-8 h-8 mx-auto mb-3 text-amber-300" />
           <h1 className="font-bold text-lg text-white">Supabase configure karein</h1>
@@ -395,7 +395,7 @@ export default function ClinicOSPro() {
 
   if (data.loading) {
     return (
-      <div className="glass-bg min-h-screen flex items-center justify-center text-slate-300">
+      <div className="glass-bg grid min-h-dvh w-full place-items-center text-slate-300">
         <Loader2 className="w-5 h-5 mr-2 animate-spin" /> ClinicOS load ho raha hai…
       </div>
     );
