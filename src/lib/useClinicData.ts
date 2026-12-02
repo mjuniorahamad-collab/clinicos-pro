@@ -23,6 +23,7 @@ export type ClinicData = {
   visits: VisitRow[];
   conn: SyncState;
   refresh: () => Promise<void>;
+  reloadClinics: () => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -55,16 +56,23 @@ export function useClinicData(): ClinicData {
     return rows;
   }, [store]);
 
+  // The selected clinic must also be one the user can actually read; otherwise
+  // a stale id from a previous session leaves the app on an empty queue.
+  const activeClinicId =
+    clinicId && clinics.some((c) => c.id === clinicId)
+      ? clinicId
+      : clinics[0]?.id ?? null;
+
   /* --------------------------------------------------------------- data */
   const refresh = useCallback(async () => {
-    if (!store || !clinicId) return;
+    if (!store || !activeClinicId) return;
     const [nextDoctors, nextVisits] = await Promise.all([
-      store.loadDoctors(clinicId),
-      store.loadVisits(clinicId),
+      store.loadDoctors(activeClinicId),
+      store.loadVisits(activeClinicId),
     ]);
     setDoctors(nextDoctors);
     setVisits(nextVisits);
-  }, [store, clinicId]);
+  }, [store, activeClinicId]);
 
   const refreshSoon = useCallback(() => {
     if (debounce.current) clearTimeout(debounce.current);
@@ -105,18 +113,25 @@ export function useClinicData(): ClinicData {
 
   /* ------------------------------------------------------- data + live */
   useEffect(() => {
-    if (!store || !session || !clinicId) return;
+    if (!store || !session || !activeClinicId) return;
 
     // Deferred so the initial fetch never blocks the commit phase.
     const first = setTimeout(() => void refresh(), 0);
-    const unsubscribe = store.subscribe(clinicId, refreshSoon, setConn);
+    const unsubscribe = store.subscribe(activeClinicId, refreshSoon, setConn);
 
     return () => {
       clearTimeout(first);
       unsubscribe();
       if (debounce.current) clearTimeout(debounce.current);
     };
-  }, [store, session, clinicId, refresh, refreshSoon]);
+  }, [store, session, activeClinicId, refresh, refreshSoon]);
+
+  // A new/refreshed session may bring new clinic access — reload the list.
+  useEffect(() => {
+    if (!session) return;
+    const id = setTimeout(() => void loadClinics(), 0);
+    return () => clearTimeout(id);
+  }, [session, loadClinics]);
 
   const signOut = useCallback(async () => {
     if (!store) return;
@@ -132,13 +147,16 @@ export function useClinicData(): ClinicData {
     loading,
     session,
     clinics,
-    clinicId,
+    clinicId: activeClinicId,
     setClinicId,
     clinic: clinics.find((c) => c.id === clinicId) ?? clinics[0] ?? null,
     doctors,
     visits,
     conn,
     refresh,
+    reloadClinics: async () => {
+      await loadClinics();
+    },
     signOut,
   };
 }
