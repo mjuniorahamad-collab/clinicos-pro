@@ -62,6 +62,22 @@ export type Session = {
   clinicId: string | null;
 };
 
+export type ClinicMemberRow = {
+  member_user_id: string;
+  member_email: string;
+  member_role: string;
+};
+
+export type ExpenseRow = {
+  id: string;
+  clinic_id: string;
+  title: string;
+  amount: number;
+  category: string;
+  expense_date: string;
+  created_at: string | null;
+};
+
 export type SyncState = 'connecting' | 'live' | 'offline';
 
 /* --------------------------------------------------------------- helpers */
@@ -110,6 +126,7 @@ export type ClinicStore = {
     password: string
   ): Promise<{ error?: string; needsConfirm?: boolean; signedIn?: boolean }>;
   signOut(): Promise<void>;
+  resetPassword(email: string): Promise<{ error?: string; sent?: boolean }>;
   onAuthChange(cb: (session: Session | null) => void): () => void;
   getSession(): Promise<Session | null>;
 
@@ -153,9 +170,16 @@ export type ClinicStore = {
   updateVisit(id: string, patch: Record<string, unknown>): Promise<{ error?: string }>;
   deleteVisit(id: string): Promise<{ error?: string }>;
 
+  loadExpenses(clinicId: string, date?: string): Promise<{ rows: ExpenseRow[]; error?: string }>;
+  addExpense(
+    clinicId: string,
+    input: { title: string; amount: number; category: string }
+  ): Promise<{ error?: string }>;
+  deleteExpense(id: string): Promise<{ error?: string }>;
+
   listMembers(
     clinicId: string
-  ): Promise<{ member_user_id: string; member_email: string; member_role: string }[]>;
+  ): Promise<{ rows: ClinicMemberRow[]; error?: string }>;
   addMember(clinicId: string, email: string, role: string): Promise<{ error?: string }>;
   leaveClinic(clinicId: string, userId: string): Promise<{ error?: string }>;
   removeMember(clinicId: string, userId: string): Promise<{ error?: string }>;
@@ -214,6 +238,14 @@ export function createClinicStore(): ClinicStore | null {
 
     async signOut() {
       await db.auth.signOut();
+    },
+
+    async resetPassword(email) {
+      const { error } = await db.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo:
+          typeof window !== 'undefined' ? `${window.location.origin}/` : undefined,
+      });
+      return error ? { error: error.message } : { sent: true };
     },
 
     onAuthChange(cb) {
@@ -385,13 +417,9 @@ export function createClinicStore(): ClinicStore | null {
       const { data, error } = await db.rpc('list_clinic_members', { p_clinic: clinicId });
       if (error) {
         console.error('[clinicos] listMembers', error.message);
-        return [];
+        return { rows: [], error: friendlyDbError(error.message) };
       }
-      return (data ?? []) as {
-        member_user_id: string;
-        member_email: string;
-        member_role: string;
-      }[];
+      return { rows: (data ?? []) as ClinicMemberRow[] };
     },
 
     async addMember(clinicId, email, role) {
@@ -421,6 +449,36 @@ export function createClinicStore(): ClinicStore | null {
       return error ? { error: error.message } : {};
     },
 
+    /* --------------------------------------------------------- expenses */
+    async loadExpenses(clinicId, date) {
+      const { data, error } = await db
+        .from('expenses')
+        .select('id,clinic_id,title,amount,category,expense_date,created_at')
+        .eq('clinic_id', clinicId)
+        .eq('expense_date', date ?? todayISO())
+        .order('created_at', { ascending: true });
+      if (error) {
+        console.error('[clinicos] loadExpenses', error.message);
+        return { rows: [], error: friendlyDbError(error.message) };
+      }
+      return { rows: (data ?? []) as ExpenseRow[] };
+    },
+
+    async addExpense(clinicId, input) {
+      const { error } = await db.from('expenses').insert({
+        clinic_id: clinicId,
+        title: input.title,
+        amount: input.amount,
+        category: input.category || 'Clinic',
+      });
+      return error ? { error: friendlyDbError(error.message) } : {};
+    },
+
+    async deleteExpense(id) {
+      const { error } = await db.from('expenses').delete().eq('id', id);
+      return error ? { error: friendlyDbError(error.message) } : {};
+    },
+
     /* --------------------------------------------------------- realtime */
     subscribe(clinicId, onChange, onState) {
       onState('connecting');
@@ -440,6 +498,16 @@ export function createClinicStore(): ClinicStore | null {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'clinics', filter: `id=eq.${clinicId}` },
+          () => onChange()
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'expenses', filter: `clinic_id=eq.${clinicId}` },
+          () => onChange()
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'clinic_members', filter: `clinic_id=eq.${clinicId}` },
           () => onChange()
         )
         .subscribe((status) => {
