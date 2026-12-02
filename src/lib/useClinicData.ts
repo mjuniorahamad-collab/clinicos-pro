@@ -1,0 +1,144 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createClinicStore,
+  type ClinicProfile,
+  type ClinicStore,
+  type DoctorRow,
+  type Session,
+  type SyncState,
+  type VisitRow,
+} from '@/lib/clinic-store';
+
+export type ClinicData = {
+  store: ClinicStore | null;
+  loading: boolean;
+  session: Session | null;
+  clinics: ClinicProfile[];
+  clinicId: string | null;
+  setClinicId: (id: string) => void;
+  clinic: ClinicProfile | null;
+  doctors: DoctorRow[];
+  visits: VisitRow[];
+  conn: SyncState;
+  refresh: () => Promise<void>;
+  signOut: () => Promise<void>;
+};
+
+/**
+ * One hook that owns auth gating, clinic selection and the live data feed.
+ * Realtime events are coalesced so a burst of writes triggers a single refetch.
+ */
+export function useClinicData(): ClinicData {
+  // The store is created once on the client (createClinicStore reads env vars).
+  const store = useMemo<ClinicStore | null>(() => createClinicStore(), []);
+
+  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState<Session | null>(null);
+  const [clinics, setClinics] = useState<ClinicProfile[]>([]);
+  const [clinicId, setClinicId] = useState<string | null>(null);
+  const [doctors, setDoctors] = useState<DoctorRow[]>([]);
+  const [visits, setVisits] = useState<VisitRow[]>([]);
+  const [conn, setConn] = useState<SyncState>('connecting');
+  const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /* ------------------------------------------------------------- clinics */
+  const loadClinics = useCallback(async () => {
+    if (!store) return [];
+    const rows = await store.listClinics();
+    setClinics(rows);
+    setClinicId((current) => {
+      if (current && rows.some((r) => r.id === current)) return current;
+      return rows[0]?.id ?? null;
+    });
+    return rows;
+  }, [store]);
+
+  /* --------------------------------------------------------------- data */
+  const refresh = useCallback(async () => {
+    if (!store || !clinicId) return;
+    const [nextDoctors, nextVisits] = await Promise.all([
+      store.loadDoctors(clinicId),
+      store.loadVisits(clinicId),
+    ]);
+    setDoctors(nextDoctors);
+    setVisits(nextVisits);
+  }, [store, clinicId]);
+
+  const refreshSoon = useCallback(() => {
+    if (debounce.current) clearTimeout(debounce.current);
+    debounce.current = setTimeout(() => {
+      void refresh();
+    }, 200);
+  }, [refresh]);
+
+  /* --------------------------------------------------------------- boot */
+  useEffect(() => {
+    if (!store) {
+      // Configuration is missing: nothing to load. Deferred to avoid a
+      // cascading render inside the effect body.
+      const done = setTimeout(() => setLoading(false), 0);
+      return () => clearTimeout(done);
+    }
+
+    let alive = true;
+    (async () => {
+      const current = await store.getSession();
+      if (!alive) return;
+      setSession(current);
+      await loadClinics();
+      if (alive) setLoading(false);
+    })();
+
+    const unsubscribe = store.onAuthChange(async (next) => {
+      if (!alive) return;
+      setSession(next);
+      await loadClinics();
+    });
+
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [store, loadClinics]);
+
+  /* ------------------------------------------------------- data + live */
+  useEffect(() => {
+    if (!store || !session || !clinicId) return;
+
+    // Deferred so the initial fetch never blocks the commit phase.
+    const first = setTimeout(() => void refresh(), 0);
+    const unsubscribe = store.subscribe(clinicId, refreshSoon, setConn);
+
+    return () => {
+      clearTimeout(first);
+      unsubscribe();
+      if (debounce.current) clearTimeout(debounce.current);
+    };
+  }, [store, session, clinicId, refresh, refreshSoon]);
+
+  const signOut = useCallback(async () => {
+    if (!store) return;
+    await store.signOut();
+    setClinics([]);
+    setClinicId(null);
+    setDoctors([]);
+    setVisits([]);
+  }, [store]);
+
+  return {
+    store,
+    loading,
+    session,
+    clinics,
+    clinicId,
+    setClinicId,
+    clinic: clinics.find((c) => c.id === clinicId) ?? clinics[0] ?? null,
+    doctors,
+    visits,
+    conn,
+    refresh,
+    signOut,
+  };
+}

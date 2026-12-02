@@ -1,0 +1,423 @@
+'use client';
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabaseBrowser } from '@/lib/supabase';
+
+/* ------------------------------------------------------------------ types */
+
+export type ClinicProfile = {
+  id: string;
+  name: string;
+  address: string;
+  phone: string;
+  reviewUrl: string;
+  ownerEmail?: string | null;
+};
+
+export type DoctorRow = {
+  id: string;
+  clinic_id: string | null;
+  name: string;
+  specialty: string;
+  reg_no: string | null;
+  fee: number;
+  color: string | null;
+  active: boolean | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type VisitRow = {
+  id: string;
+  clinic_id: string | null;
+  token: number;
+  patient_name: string;
+  phone: string;
+  age: string | null;
+  gender: string | null;
+  doctor_id: string | null;
+  slot: string | null;
+  status: string;
+  fee: number;
+  payment_mode: string | null;
+  paid: boolean | null;
+  bp: string | null;
+  temp: string | null;
+  weight: string | null;
+  spo2: string | null;
+  notes: string | null;
+  rx: unknown;
+  labs: unknown;
+  history: unknown;
+  follow_up: string | null;
+  visit_date: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type Session = {
+  userId: string;
+  email: string;
+  clinicId: string;
+};
+
+export type SyncState = 'connecting' | 'live' | 'offline';
+
+/* --------------------------------------------------------------- helpers */
+
+export function todayISO(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const VISIT_COLUMNS =
+  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,notes,rx,labs,history,follow_up,visit_date,created_at,updated_at';
+
+const DOCTOR_COLUMNS = 'id,clinic_id,name,specialty,reg_no,fee,color,active,created_at,updated_at';
+
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+/* ----------------------------------------------------------------- store */
+
+export type ClinicStore = {
+  signIn(email: string, password: string): Promise<{ error?: string }>;
+  signUp(email: string, password: string): Promise<{ error?: string; needsConfirm?: boolean }>;
+  signOut(): Promise<void>;
+  onAuthChange(cb: (session: Session | null) => void): () => void;
+  getSession(): Promise<Session | null>;
+
+  createClinic(input: {
+    name: string;
+    address: string;
+    phone: string;
+    reviewUrl: string;
+  }): Promise<{ error?: string; clinicId?: string }>;
+  listClinics(): Promise<ClinicProfile[]>;
+  updateClinic(id: string, patch: Partial<ClinicProfile>): Promise<{ error?: string }>;
+
+  loadDoctors(clinicId: string): Promise<DoctorRow[]>;
+  addDoctor(
+    clinicId: string,
+    input: { name: string; specialty: string; regNo: string; fee: number; color?: string }
+  ): Promise<{ error?: string }>;
+  updateDoctor(id: string, patch: Partial<DoctorRow>): Promise<{ error?: string }>;
+  removeDoctor(id: string): Promise<{ error?: string }>;
+
+  loadVisits(clinicId: string, date?: string): Promise<VisitRow[]>;
+  createVisit(
+    clinicId: string,
+    input: {
+      doctorId: string;
+      patientName: string;
+      phone: string;
+      age: string;
+      gender: string;
+      slot: string;
+      fee: number;
+      paid: boolean;
+      paymentMode: string;
+      bp: string;
+      temp: string;
+      weight: string;
+      spo2: string;
+      notes: string;
+    }
+  ): Promise<{ error?: string; visit?: VisitRow }>;
+  updateVisit(id: string, patch: Record<string, unknown>): Promise<{ error?: string }>;
+  deleteVisit(id: string): Promise<{ error?: string }>;
+
+  listMembers(
+    clinicId: string
+  ): Promise<{ member_user_id: string; member_email: string; member_role: string }[]>;
+  addMember(clinicId: string, email: string, role: string): Promise<{ error?: string }>;
+  removeMember(clinicId: string, userId: string): Promise<{ error?: string }>;
+
+  subscribe(
+    clinicId: string,
+    onChange: () => void,
+    onState: (state: SyncState) => void
+  ): () => void;
+};
+
+export function createClinicStore(): ClinicStore | null {
+  const client = supabaseBrowser();
+  if (!client) return null;
+  const db: SupabaseClient = client;
+
+  async function resolveSession(): Promise<Session | null> {
+    const { data } = await db.auth.getSession();
+    const user = data.session?.user;
+    if (!user) return null;
+    const clinicId = await firstClinicId();
+    if (!clinicId) return null;
+    return { userId: user.id, email: user.email ?? '', clinicId };
+  }
+
+  async function firstClinicId(): Promise<string | null> {
+    const { data, error } = await db
+      .from('clinics')
+      .select('id')
+      .order('created_at', { ascending: true })
+      .limit(1);
+    if (error || !data?.length) return null;
+    return data[0].id as string;
+  }
+
+  return {
+    /* ------------------------------------------------------------ auth */
+    async signIn(email, password) {
+      const { error } = await db.auth.signInWithPassword({ email: email.trim(), password });
+      return error ? { error: error.message } : {};
+    },
+
+    async signUp(email, password) {
+      const { data, error } = await db.auth.signUp({ email: email.trim(), password });
+      if (error) return { error: error.message };
+      return { needsConfirm: !data.session };
+    },
+
+    async signOut() {
+      await db.auth.signOut();
+    },
+
+    onAuthChange(cb) {
+      const { data } = db.auth.onAuthStateChange(async (_event, session) => {
+        const user = session?.user;
+        if (!user) {
+          cb(null);
+          return;
+        }
+        const clinicId = await firstClinicId();
+        cb(clinicId ? { userId: user.id, email: user.email ?? '', clinicId } : null);
+      });
+      return () => data.subscription.unsubscribe();
+    },
+
+    getSession: resolveSession,
+
+    /* --------------------------------------------------------- clinics */
+    async createClinic(input) {
+      const { data, error } = await db.rpc('create_clinic_for_current_user', {
+        p_name: input.name,
+        p_address: input.address,
+        p_phone: input.phone,
+      });
+      if (error) return { error: error.message };
+      const clinicId = data as string;
+      if (input.reviewUrl) await db.from('clinics').update({ review_url: input.reviewUrl }).eq('id', clinicId);
+      return { clinicId };
+    },
+
+    async listClinics() {
+      const { data, error } = await db
+        .from('clinics')
+        .select('id,name,address,phone,review_url,owner_email')
+        .order('created_at', { ascending: true });
+      if (error) {
+        console.error('[clinicos] listClinics', error.message);
+        return [];
+      }
+      return (data ?? []).map((row) => ({
+        id: row.id as string,
+        name: (row.name as string) ?? 'Clinic',
+        address: (row.address as string) ?? '',
+        phone: (row.phone as string) ?? '',
+        reviewUrl: (row.review_url as string) ?? '',
+        ownerEmail: (row.owner_email as string) ?? null,
+      }));
+    },
+
+    async updateClinic(id, patch) {
+      const payload: Record<string, unknown> = {};
+      if (patch.name !== undefined) payload.name = patch.name;
+      if (patch.address !== undefined) payload.address = patch.address;
+      if (patch.phone !== undefined) payload.phone = patch.phone;
+      if (patch.reviewUrl !== undefined) payload.review_url = patch.reviewUrl;
+      const { error } = await db.from('clinics').update(payload).eq('id', id);
+      return error ? { error: error.message } : {};
+    },
+
+    /* --------------------------------------------------------- doctors */
+    async loadDoctors(clinicId) {
+      const { data, error } = await db
+        .from('doctors')
+        .select(DOCTOR_COLUMNS)
+        .eq('clinic_id', clinicId)
+        .order('created_at', { ascending: true });
+      if (error) {
+        console.error('[clinicos] loadDoctors', error.message);
+        return [];
+      }
+      return (data ?? []) as DoctorRow[];
+    },
+
+    async addDoctor(clinicId, input) {
+      const { error } = await db.from('doctors').insert({
+        clinic_id: clinicId,
+        name: input.name,
+        specialty: input.specialty || 'General OPD',
+        reg_no: input.regNo,
+        fee: input.fee,
+        color: input.color ?? 'bg-indigo-600',
+        active: true,
+      });
+      return error ? { error: error.message } : {};
+    },
+
+    async updateDoctor(id, patch) {
+      const { error } = await db.from('doctors').update(patch).eq('id', id);
+      return error ? { error: error.message } : {};
+    },
+
+    async removeDoctor(id) {
+      const { error } = await db.from('doctors').delete().eq('id', id);
+      return error ? { error: error.message } : {};
+    },
+
+    /* ---------------------------------------------------------- visits */
+    async loadVisits(clinicId, date) {
+      const { data, error } = await db
+        .from('visits')
+        .select(VISIT_COLUMNS)
+        .eq('clinic_id', clinicId)
+        .eq('visit_date', date ?? todayISO())
+        .order('token', { ascending: true });
+      if (error) {
+        console.error('[clinicos] loadVisits', error.message);
+        return [];
+      }
+      return (data ?? []) as VisitRow[];
+    },
+
+    async createVisit(clinicId, input) {
+      // Token numbers are allocated server-side to stay unique across devices.
+      const { data, error } = await db.rpc('register_visit', {
+        p_clinic: clinicId,
+        p_doctor: input.doctorId,
+        p_patient: input.patientName,
+        p_phone: input.phone,
+        p_age: input.age,
+        p_gender: input.gender,
+        p_slot: input.slot,
+      });
+      if (error) return { error: error.message };
+
+      const visit = data as VisitRow;
+      const patch: Record<string, unknown> = {
+        fee: input.fee,
+        paid: input.paid,
+        payment_mode: input.paid ? input.paymentMode : 'Pending',
+      };
+      for (const key of ['bp', 'temp', 'weight', 'spo2', 'notes'] as const) {
+        if (input[key]) patch[key] = input[key];
+      }
+      if (Object.keys(patch).length) await db.from('visits').update(patch).eq('id', visit.id);
+
+      return { visit: { ...visit, ...patch } as VisitRow };
+    },
+
+    async updateVisit(id, patch) {
+      const { error } = await db.from('visits').update(patch).eq('id', id);
+      return error ? { error: error.message } : {};
+    },
+
+    async deleteVisit(id) {
+      const { error } = await db.from('visits').delete().eq('id', id);
+      return error ? { error: error.message } : {};
+    },
+
+    /* ------------------------------------------------------------ team */
+    async listMembers(clinicId) {
+      const { data, error } = await db.rpc('list_clinic_members', { p_clinic: clinicId });
+      if (error) {
+        console.error('[clinicos] listMembers', error.message);
+        return [];
+      }
+      return (data ?? []) as {
+        member_user_id: string;
+        member_email: string;
+        member_role: string;
+      }[];
+    },
+
+    async addMember(clinicId, email, role) {
+      const { error } = await db.rpc('add_clinic_member_by_email', {
+        p_clinic: clinicId,
+        p_email: email,
+        p_role: role,
+      });
+      return error ? { error: error.message } : {};
+    },
+
+    async removeMember(clinicId, userId) {
+      const { error } = await db
+        .from('clinic_members')
+        .delete()
+        .eq('clinic_id', clinicId)
+        .eq('user_id', userId);
+      return error ? { error: error.message } : {};
+    },
+
+    /* --------------------------------------------------------- realtime */
+    subscribe(clinicId, onChange, onState) {
+      onState('connecting');
+
+      const channel = db
+        .channel(`clinic-${clinicId}-${Math.random().toString(36).slice(2, 8)}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'visits', filter: `clinic_id=eq.${clinicId}` },
+          () => onChange()
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'doctors', filter: `clinic_id=eq.${clinicId}` },
+          () => onChange()
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'clinics', filter: `id=eq.${clinicId}` },
+          () => onChange()
+        )
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED') onState('live');
+          else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED')
+            onState('offline');
+        });
+
+      // Safety net: if the socket drops, poll + refresh when the tab wakes up.
+      const poll = setInterval(() => onChange(), 15000);
+      const wake = () => onChange();
+      if (typeof window !== 'undefined') {
+        window.addEventListener('focus', wake);
+        window.addEventListener('online', wake);
+        document.addEventListener('visibilitychange', wake);
+      }
+
+      return () => {
+        clearInterval(poll);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('focus', wake);
+          window.removeEventListener('online', wake);
+          document.removeEventListener('visibilitychange', wake);
+        }
+        void db.removeChannel(channel);
+      };
+    },
+  };
+}
+
+export function rxFromRow(value: unknown) {
+  return asArray<{ medicine: string; dosage: string; days: string }>(value);
+}
+
+export function labsFromRow(value: unknown) {
+  return asArray<string>(value);
+}
+
+export function historyFromRow(value: unknown) {
+  return asArray<{ date: string; doctor: string; note: string }>(value);
+}
