@@ -77,6 +77,26 @@ const VISIT_COLUMNS =
 
 const DOCTOR_COLUMNS = 'id,clinic_id,name,specialty,reg_no,fee,color,active,created_at,updated_at';
 
+/**
+ * PostgREST's schema cache can briefly go stale (PGRST002). It is transient and
+ * not actionable by the user, so surface something calm plus a retry hint.
+ */
+export function isSchemaCacheError(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes('schema cache') ||
+    m.includes('pgrst002') ||
+    m.includes('could not query the database for the schema cache')
+  );
+}
+
+export function friendlyDbError(message: string): string {
+  if (isSchemaCacheError(message)) {
+    return 'Supabase thodi der ke liye ready nahi hai (schema cache). 10-15 second ruk ke dobara try karein.';
+  }
+  return message;
+}
+
 function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
@@ -213,12 +233,23 @@ export function createClinicStore(): ClinicStore | null {
 
     /* --------------------------------------------------------- clinics */
     async createClinic(input) {
-      const { data, error } = await db.rpc('create_clinic_for_current_user', {
-        p_name: input.name,
-        p_address: input.address,
-        p_phone: input.phone,
-      });
-      if (error) return { error: error.message };
+      const attempt = () =>
+        db.rpc('create_clinic_for_current_user', {
+          p_name: input.name,
+          p_address: input.address,
+          p_phone: input.phone,
+        });
+
+      let { data, error } = await attempt();
+
+      // A stale PostgREST schema cache (PGRST002) usually clears within seconds;
+      // retry once before bothering the user.
+      if (error && isSchemaCacheError(error.message)) {
+        await new Promise((r) => setTimeout(r, 2500));
+        ({ data, error } = await attempt());
+      }
+      if (error) return { error: friendlyDbError(error.message) };
+
       const clinicId = data as string;
 
       const { data: userData } = await db.auth.getUser();
@@ -257,7 +288,7 @@ export function createClinicStore(): ClinicStore | null {
       if (patch.phone !== undefined) payload.phone = patch.phone;
       if (patch.reviewUrl !== undefined) payload.review_url = patch.reviewUrl;
       const { error } = await db.from('clinics').update(payload).eq('id', id);
-      return error ? { error: error.message } : {};
+      return error ? { error: friendlyDbError(error.message) } : {};
     },
 
     /* --------------------------------------------------------- doctors */
@@ -284,7 +315,7 @@ export function createClinicStore(): ClinicStore | null {
         color: input.color ?? 'bg-indigo-600',
         active: true,
       });
-      return error ? { error: error.message } : {};
+      return error ? { error: friendlyDbError(error.message) } : {};
     },
 
     async updateDoctor(id, patch) {
@@ -323,7 +354,7 @@ export function createClinicStore(): ClinicStore | null {
         p_gender: input.gender,
         p_slot: input.slot,
       });
-      if (error) return { error: error.message };
+      if (error) return { error: friendlyDbError(error.message) };
 
       const visit = data as VisitRow;
       const patch: Record<string, unknown> = {
@@ -341,7 +372,7 @@ export function createClinicStore(): ClinicStore | null {
 
     async updateVisit(id, patch) {
       const { error } = await db.from('visits').update(patch).eq('id', id);
-      return error ? { error: error.message } : {};
+      return error ? { error: friendlyDbError(error.message) } : {};
     },
 
     async deleteVisit(id) {
@@ -369,7 +400,7 @@ export function createClinicStore(): ClinicStore | null {
         p_email: email,
         p_role: role,
       });
-      return error ? { error: error.message } : {};
+      return error ? { error: friendlyDbError(error.message) } : {};
     },
 
     async leaveClinic(clinicId, userId) {
