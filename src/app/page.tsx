@@ -403,12 +403,18 @@ export default function ClinicOSPro() {
 
   if (!data.session) return <AuthGate store={store} />;
 
-  if (data.clinics.length === 0) {
+  // Signed in but no clinic visible. Either it is a brand-new account, or the
+  // owner revoked access. Onboarding covers "create" and, when the user is
+  // already a member but RLS hides the row, offers a way out instead of a
+  // silent blank screen.
+  if (!data.clinic) {
     return (
       <Onboarding
         store={store}
         email={data.session.email}
-        onDone={async () => {}}
+        onDone={async () => {
+          await data.reloadClinics();
+        }}
         onSignOut={() => void data.signOut()}
       />
     );

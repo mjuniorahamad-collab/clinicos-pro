@@ -58,7 +58,8 @@ export type VisitRow = {
 export type Session = {
   userId: string;
   email: string;
-  clinicId: string;
+  /** null until the user has created or joined a clinic */
+  clinicId: string | null;
 };
 
 export type SyncState = 'connecting' | 'live' | 'offline';
@@ -84,7 +85,10 @@ function asArray<T>(value: unknown): T[] {
 
 export type ClinicStore = {
   signIn(email: string, password: string): Promise<{ error?: string }>;
-  signUp(email: string, password: string): Promise<{ error?: string; needsConfirm?: boolean }>;
+  signUp(
+    email: string,
+    password: string
+  ): Promise<{ error?: string; needsConfirm?: boolean; signedIn?: boolean }>;
   signOut(): Promise<void>;
   onAuthChange(cb: (session: Session | null) => void): () => void;
   getSession(): Promise<Session | null>;
@@ -133,6 +137,7 @@ export type ClinicStore = {
     clinicId: string
   ): Promise<{ member_user_id: string; member_email: string; member_role: string }[]>;
   addMember(clinicId: string, email: string, role: string): Promise<{ error?: string }>;
+  leaveClinic(clinicId: string, userId: string): Promise<{ error?: string }>;
   removeMember(clinicId: string, userId: string): Promise<{ error?: string }>;
 
   subscribe(
@@ -147,12 +152,14 @@ export function createClinicStore(): ClinicStore | null {
   if (!client) return null;
   const db: SupabaseClient = client;
 
+  // A session is a signed-in user — NOT a user with a clinic. Brand-new users
+  // have no clinic yet and must still be treated as signed in, otherwise the
+  // app bounces them back to the login screen (the sign-in "does nothing" bug).
   async function resolveSession(): Promise<Session | null> {
     const { data } = await db.auth.getSession();
     const user = data.session?.user;
     if (!user) return null;
     const clinicId = await firstClinicId();
-    if (!clinicId) return null;
     return { userId: user.id, email: user.email ?? '', clinicId };
   }
 
@@ -176,7 +183,13 @@ export function createClinicStore(): ClinicStore | null {
     async signUp(email, password) {
       const { data, error } = await db.auth.signUp({ email: email.trim(), password });
       if (error) return { error: error.message };
-      return { needsConfirm: !data.session };
+
+      // Supabase obfuscates existing emails: it returns a user object with an
+      // empty identities array instead of an error.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return { error: 'This email is already registered. Please sign in instead.' };
+      }
+      return { needsConfirm: !data.session, signedIn: Boolean(data.session) };
     },
 
     async signOut() {
@@ -191,7 +204,7 @@ export function createClinicStore(): ClinicStore | null {
           return;
         }
         const clinicId = await firstClinicId();
-        cb(clinicId ? { userId: user.id, email: user.email ?? '', clinicId } : null);
+        cb({ userId: user.id, email: user.email ?? '', clinicId });
       });
       return () => data.subscription.unsubscribe();
     },
@@ -207,7 +220,14 @@ export function createClinicStore(): ClinicStore | null {
       });
       if (error) return { error: error.message };
       const clinicId = data as string;
-      if (input.reviewUrl) await db.from('clinics').update({ review_url: input.reviewUrl }).eq('id', clinicId);
+
+      const { data: userData } = await db.auth.getUser();
+      const patch: Record<string, unknown> = {};
+      if (input.reviewUrl) patch.review_url = input.reviewUrl;
+      if (userData.user?.email) patch.owner_email = userData.user.email;
+      if (Object.keys(patch).length) {
+        await db.from('clinics').update(patch).eq('id', clinicId);
+      }
       return { clinicId };
     },
 
@@ -349,6 +369,15 @@ export function createClinicStore(): ClinicStore | null {
         p_email: email,
         p_role: role,
       });
+      return error ? { error: error.message } : {};
+    },
+
+    async leaveClinic(clinicId, userId) {
+      const { error } = await db
+        .from('clinic_members')
+        .delete()
+        .eq('clinic_id', clinicId)
+        .eq('user_id', userId);
       return error ? { error: error.message } : {};
     },
 

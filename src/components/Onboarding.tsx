@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Building2, LogOut } from 'lucide-react';
+import { Building2, LogOut, RefreshCw } from 'lucide-react';
 import type { ClinicStore } from '@/lib/clinic-store';
 
 export default function Onboarding({
@@ -21,18 +21,48 @@ export default function Onboarding({
   const [reviewUrl, setReviewUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const { error } = await store.createClinic({ name, address, phone, reviewUrl });
+    setCreated(null);
+
+    const { error, clinicId } = await store.createClinic({ name, address, phone, reviewUrl });
     setBusy(false);
+
     if (error) {
       setError(error);
       return;
     }
+
+    setCreated(clinicId ?? 'ok');
     await onDone();
+
+    // The clinic was created, but if the app still cannot see it the read path
+    // is broken (RLS/policy) — say so instead of leaving a silent blank screen.
+    const rows = await store.listClinics();
+    if (rows.length === 0) {
+      setError(
+        'Clinic ban gayi, par load nahi ho rahi. "Reload" dabayein — phir bhi na aaye to RLS policy check karni hogi.'
+      );
+    }
+  }
+
+  /** Re-read the clinic list (covers a slow/partial first load). */
+  async function retry() {
+    setChecking(true);
+    setError(null);
+    await onDone();
+    setChecking(false);
+    const rows = await store.listClinics();
+    if (rows.length === 0) {
+      setError(
+        'Abhi bhi koi clinic nahi mili. Agar aap owner ho to "Create clinic" se nayi banayein; agar staff ho to owner se access maangein.'
+      );
+    }
   }
 
   return (
@@ -47,7 +77,7 @@ export default function Onboarding({
 
         <form
           onSubmit={create}
-          className="bg-white/10 border border-white/15 backdrop-blur-xl rounded-2xl p-5 space-y-4 shadow-2xl"
+          className="space-y-4 rounded-2xl border border-white/15 bg-white/10 p-5 shadow-2xl backdrop-blur-xl"
         >
           <div className="flex items-center gap-2 text-white">
             <Building2 className="w-5 h-5 text-emerald-300" />
@@ -94,19 +124,35 @@ export default function Onboarding({
           </Field>
 
           {error && (
-            <p className="rounded-xl bg-rose-500/20 border border-rose-400/40 px-3 py-2 text-sm text-rose-100">
+            <p className="rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-sm text-rose-100">
               {error}
+            </p>
+          )}
+          {created && !error && (
+            <p className="rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-sm text-emerald-100">
+              Clinic ban gayi! Queue khul rahi hai…
             </p>
           )}
 
           <button
             type="submit"
             disabled={busy}
-            className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 py-2.5 font-semibold text-white transition disabled:opacity-60"
+            className="w-full rounded-xl bg-blue-600 py-2.5 font-semibold text-white transition hover:bg-blue-500 disabled:opacity-60"
           >
             {busy ? 'Creating…' : 'Create clinic'}
           </button>
         </form>
+
+        <div className="mt-3 flex items-center justify-center gap-4 text-[11px] text-slate-300">
+          <button
+            onClick={() => void retry()}
+            className="flex items-center gap-1 hover:text-white"
+            disabled={checking}
+          >
+            <RefreshCw className={`h-3 w-3 ${checking ? 'animate-spin' : ''}`} />
+            Clinic already exists? Reload
+          </button>
+        </div>
       </div>
     </div>
   );
