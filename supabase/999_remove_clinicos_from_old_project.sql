@@ -27,8 +27,19 @@
 --     storage code at all (grep of src/ returns nothing).
 --     Bucket age (Sep 10) also predates clinicOS (created Dec 2).
 --
---   So: nothing in this script references storage.* or auth.* except the
---   read-only verification at the end.
+--   So: nothing in this script references storage.* or auth.* except reads.
+--
+-- ---------------------------------------------------------------------------
+-- BASELINE FINGERPRINTS (captured 2026-12-04, before any change)
+-- ---------------------------------------------------------------------------
+--   storage.objects  files 14 | 859453 bytes | md5 b25aaab7b1a75a11c20cbda4264b6f33
+--   storage.buckets  bucket_fingerprint    md5 50875ab9e30f7b36e94ab187b018102c
+--                    (profile-photos, private, 5242880, 2026-09-10 08:22:46 UTC)
+--   auth.users       1 row, id bfff6b9f-b8ec-4a43-8619-9b9f641157b8
+--                    last_sign_in_at 2026-12-02 16:36:31 UTC
+--
+--   The transaction below re-computes these fingerprints after the drop and
+--   raises (rolling everything back) if any one of them differs.
 -- ===========================================================================
 
 -- ---------------------------------------------------------------- 0. LOOK
@@ -62,6 +73,10 @@ declare
   v_buckets_before bigint;
   v_objects_before bigint;
   v_users_before   bigint;
+  v_fp_before        text;
+  v_fp_after         text;
+  v_bucket_fp_before text;
+  v_bucket_fp_after  text;
   v_strangers      text;
   v_leftover       bigint;
   t text;
@@ -71,6 +86,13 @@ begin
   select count(*) into v_buckets_before from storage.buckets;
   select count(*) into v_objects_before from storage.objects;
   select count(*) into v_users_before   from auth.users;
+
+  -- Byte-level fingerprint of the school's files: name + size + updated_at.
+  select md5(string_agg(name || ':' || coalesce(metadata->>'size','0') || ':' || updated_at::text, '|' order by name))
+    into v_fp_before from storage.objects;
+  -- Bucket settings fingerprint (public flag, size limit, timestamps).
+  select md5(string_agg(id || '|' || name || '|' || public::text || '|' || coalesce(file_size_limit::text,'') || '|' || created_at::text, '|' order by id))
+    into v_bucket_fp_before from storage.buckets;
 
   -- Refuse to run if any public table other than clinicOS exists: that would
   -- mean this is somebody else's database, and `cascade` could reach it.
@@ -118,11 +140,24 @@ begin
   if (select count(*) from storage.buckets) <> v_buckets_before
      or (select count(*) from storage.objects) <> v_objects_before
      or (select count(*) from auth.users)      <> v_users_before then
-    raise exception 'ABORT — school assets changed during the drop. Rolled back.';
+    raise exception 'ABORT — school asset counts changed during the drop. Rolled back.';
   end if;
 
-  raise notice 'Done. Dropped 5 clinicOS tables + 8 functions. Buckets %, objects %, auth users % unchanged.',
-    v_buckets_before, v_objects_before, v_users_before;
+  -- Counts can match while contents differ; compare the fingerprints too.
+  select md5(string_agg(name || ':' || coalesce(metadata->>'size','0') || ':' || updated_at::text, '|' order by name))
+    into v_fp_after from storage.objects;
+  select md5(string_agg(id || '|' || name || '|' || public::text || '|' || coalesce(file_size_limit::text,'') || '|' || created_at::text, '|' order by id))
+    into v_bucket_fp_after from storage.buckets;
+
+  if v_fp_after is distinct from v_fp_before then
+    raise exception 'ABORT — storage object fingerprint changed (%). Rolled back.', v_fp_after;
+  end if;
+  if v_bucket_fp_after is distinct from v_bucket_fp_before then
+    raise exception 'ABORT — bucket settings fingerprint changed. Rolled back.';
+  end if;
+
+  raise notice 'Done. Dropped 5 clinicOS tables + 8 functions. School untouched: % bucket(s), % object(s), % auth user(s), fingerprint % (identical).',
+    v_buckets_before, v_objects_before, v_users_before, v_fp_after;
 end $$;
 
 -- --------------------------------- 1b. migration history (metadata only)
@@ -157,8 +192,19 @@ select tablename from pg_tables
 select name as bucket, public, file_size_limit, created_at from storage.buckets;
 -- expect: profile-photos | false | 5242880 | 2026-09-10 …
 
-select (select count(*) from storage.objects) as objects   -- expect 14
-     , (select count(*) from auth.users)      as auth_users; -- expect 1
+-- expect: files 14 | bytes 859453 | fingerprint b25aaab7b1a75a11c20cbda4264b6f33
+select count(*) as files,
+       sum((metadata->>'size')::bigint) as total_bytes,
+       md5(string_agg(name || ':' || coalesce(metadata->>'size','0') || ':' || updated_at::text, '|' order by name)) as fingerprint
+  from storage.objects;
+
+-- expect: bucket_fingerprint 50875ab9e30f7b36e94ab187b018102c
+select id, public, file_size_limit, created_at,
+       md5(id||'|'||name||'|'||public::text||'|'||coalesce(file_size_limit::text,'')||'|'||created_at::text) as bucket_fingerprint
+  from storage.buckets;
+
+-- expect: 1 row, id bfff6b9f-b8ec-4a43-8619-9b9f641157b8
+select id, email, created_at, last_sign_in_at from auth.users;
 
 select proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
  where n.nspname = 'public' and proname like '%clinic%';      -- expect 0 rows
