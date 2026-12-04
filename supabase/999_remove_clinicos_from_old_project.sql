@@ -125,6 +125,29 @@ begin
     v_buckets_before, v_objects_before, v_users_before;
 end $$;
 
+-- --------------------------------- 1b. migration history (metadata only)
+-- The project's migration log holds 11 rows, ALL of them clinicOS:
+--   create_clinicos_tables, auth_membership_rls_realtime, add_member_by_email,
+--   fix_add_member_ambiguous_columns, add_visit_history_and_owner_email,
+--   force_postgrest_schema_reload, restore_authenticator_schema_usage,
+--   revert_speculative_authenticator_grants,
+--   restore_authenticator_standard_schema_usage,
+--   restore_postgrest_db_schemas_setting, fix_tokens_timezone_expenses_realtime
+-- The school app does not use Supabase migrations (its data lives in its own
+-- Postgres), so clearing these leaves no clinicOS trace. Pure history rows —
+-- deleting them changes no schema, no data, no storage, no auth.
+--
+-- Optional: comment this out if you would rather keep the log.
+delete from supabase_migrations.schema_migrations
+ where name in (
+   'create_clinicos_tables','auth_membership_rls_realtime','add_member_by_email',
+   'fix_add_member_ambiguous_columns','add_visit_history_and_owner_email',
+   'force_postgrest_schema_reload','restore_authenticator_schema_usage',
+   'revert_speculative_authenticator_grants',
+   'restore_authenticator_standard_schema_usage',
+   'restore_postgrest_db_schemas_setting','fix_tokens_timezone_expenses_realtime'
+ );
+
 -- ------------------------------------------------------------- 2. VERIFY
 select tablename from pg_tables
  where schemaname = 'public'
