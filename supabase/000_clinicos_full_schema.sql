@@ -1,0 +1,301 @@
+-- ===========================================================================
+-- clinicOS Pro — canonical schema for a DEDICATED Supabase project
+--
+-- This project must be its own Supabase project. Never apply it to a project
+-- that already holds another app's tables.
+--
+-- Covers: tables, RLS policies, membership helpers, RPCs, realtime publication,
+-- the token uniqueness constraint, IST visit dates and the PostgREST schema
+-- list. Mirrors supabase/migrations/* and is safe to re-run.
+-- ===========================================================================
+
+-- --------------------------------------------------------------- 1. tables
+create table if not exists public.clinics (
+  id uuid primary key default gen_random_uuid(),
+  name text not null default 'Aapka Clinic',
+  address text default '',
+  phone text default '',
+  review_url text default '',
+  owner_email text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.doctors (
+  id uuid primary key default gen_random_uuid(),
+  clinic_id uuid references public.clinics(id) on delete cascade,
+  name text not null,
+  specialty text not null default 'General OPD',
+  reg_no text default '',
+  fee integer not null default 300,
+  color text default 'bg-blue-600',
+  active boolean default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz default now()
+);
+
+create table if not exists public.visits (
+  id uuid primary key default gen_random_uuid(),
+  clinic_id uuid references public.clinics(id) on delete cascade,
+  doctor_id uuid references public.doctors(id) on delete set null,
+  token integer not null default 1,
+  patient_name text not null,
+  phone text not null,
+  age text default '-',
+  gender text default 'M',
+  slot text default 'Walk-in',
+  status text not null default 'waiting',
+  fee integer not null default 300,
+  payment_mode text default 'Pending',
+  paid boolean default false,
+  bp text default '',
+  temp text default '',
+  weight text default '',
+  spo2 text default '',
+  notes text default '',
+  rx jsonb default '[]'::jsonb,
+  labs jsonb default '[]'::jsonb,
+  history jsonb default '[]'::jsonb,
+  follow_up text default '',
+  visit_date date not null default ((now() at time zone 'Asia/Kolkata')::date),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz default now()
+);
+
+create table if not exists public.clinic_members (
+  clinic_id uuid not null references public.clinics(id) on delete cascade,
+  user_id uuid not null,
+  role text not null default 'staff',
+  created_at timestamptz not null default now(),
+  primary key (clinic_id, user_id)
+);
+
+create table if not exists public.expenses (
+  id uuid primary key default gen_random_uuid(),
+  clinic_id uuid not null references public.clinics(id) on delete cascade,
+  title text not null,
+  amount integer not null check (amount >= 0),
+  category text not null default 'Clinic',
+  expense_date date not null default ((now() at time zone 'Asia/Kolkata')::date),
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now()
+);
+
+alter table public.clinics        enable row level security;
+alter table public.doctors        enable row level security;
+alter table public.visits         enable row level security;
+alter table public.clinic_members enable row level security;
+alter table public.expenses       enable row level security;
+
+-- -------------------------------------------------------------- 2. helpers
+create or replace function public.is_clinic_member(p_clinic uuid)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.clinic_members m where m.clinic_id = p_clinic and m.user_id = auth.uid());
+$$;
+
+create or replace function public.is_clinic_owner(p_clinic uuid)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.clinic_members m where m.clinic_id = p_clinic and m.user_id = auth.uid() and m.role = 'owner');
+$$;
+
+grant execute on function public.is_clinic_member(uuid) to authenticated;
+grant execute on function public.is_clinic_owner(uuid) to authenticated;
+
+-- ------------------------------------------------------------- 3. policies
+drop policy if exists clinics_select_member on public.clinics;
+create policy clinics_select_member on public.clinics for select to authenticated using (public.is_clinic_member(id));
+
+drop policy if exists clinics_update_owner on public.clinics;
+create policy clinics_update_owner on public.clinics for update to authenticated using (public.is_clinic_owner(id)) with check (public.is_clinic_owner(id));
+
+drop policy if exists clinic_members_select on public.clinic_members;
+create policy clinic_members_select on public.clinic_members for select to authenticated using (user_id = auth.uid() or public.is_clinic_member(clinic_id));
+
+drop policy if exists clinic_members_insert_owner on public.clinic_members;
+create policy clinic_members_insert_owner on public.clinic_members for insert to authenticated with check (public.is_clinic_owner(clinic_id));
+
+drop policy if exists clinic_members_delete_owner on public.clinic_members;
+create policy clinic_members_delete_owner on public.clinic_members for delete to authenticated using (public.is_clinic_owner(clinic_id) and user_id <> auth.uid());
+
+drop policy if exists doctors_rw_member on public.doctors;
+create policy doctors_rw_member on public.doctors for all to authenticated using (public.is_clinic_member(clinic_id)) with check (public.is_clinic_member(clinic_id));
+
+drop policy if exists visits_rw_member on public.visits;
+create policy visits_rw_member on public.visits for all to authenticated using (public.is_clinic_member(clinic_id)) with check (public.is_clinic_member(clinic_id));
+
+drop policy if exists expenses_select_member on public.expenses;
+create policy expenses_select_member on public.expenses for select to authenticated using (public.is_clinic_member(clinic_id));
+
+drop policy if exists expenses_write_owner on public.expenses;
+create policy expenses_write_owner on public.expenses for all to authenticated using (public.is_clinic_owner(clinic_id)) with check (public.is_clinic_owner(clinic_id));
+
+revoke all on public.clinics, public.doctors, public.visits, public.clinic_members, public.expenses from anon, authenticated;
+grant select on public.clinics to authenticated;
+grant all on public.doctors, public.visits to authenticated;
+grant select, insert, delete on public.clinic_members to authenticated;
+grant select, insert, update, delete on public.expenses to authenticated;
+
+-- ----------------------------------------------------------------- 4. RPCs
+create or replace function public.create_clinic_for_current_user(
+  p_name text, p_address text default null, p_phone text default null)
+returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_uid uuid := auth.uid(); v_clinic uuid;
+begin
+  if v_uid is null then raise exception 'Not signed in' using errcode = '42501'; end if;
+  if coalesce(trim(p_name), '') = '' then raise exception 'Clinic name is required' using errcode = '22023'; end if;
+  insert into public.clinics (name, address, phone)
+  values (trim(p_name), coalesce(trim(p_address), ''), coalesce(trim(p_phone), ''))
+  returning id into v_clinic;
+  insert into public.clinic_members (clinic_id, user_id, role) values (v_clinic, v_uid, 'owner');
+  return v_clinic;
+end $$;
+
+create or replace function public.register_visit(
+  p_clinic uuid, p_doctor uuid, p_patient text, p_phone text,
+  p_age text default '-', p_gender text default 'M', p_slot text default 'Walk-in')
+returns public.visits
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_fee integer; v_token integer; v_row public.visits; v_try integer;
+  v_date date := (now() at time zone 'Asia/Kolkata')::date;
+begin
+  if not public.is_clinic_member(p_clinic) then
+    raise exception 'You do not have access to this clinic' using errcode = '42501';
+  end if;
+  if coalesce(trim(p_patient), '') = '' or coalesce(trim(p_phone), '') = '' then
+    raise exception 'Patient name and phone are required' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.doctors d where d.id = p_doctor and d.clinic_id = p_clinic and coalesce(d.active, true)) then
+    raise exception 'Doctor not found in this clinic' using errcode = '22023';
+  end if;
+  select d.fee into v_fee from public.doctors d where d.id = p_doctor;
+  v_fee := coalesce(v_fee, 0);
+  for v_try in 1..20 loop
+    select coalesce(max(v.token), 0) + 1 into v_token
+      from public.visits v
+     where v.clinic_id = p_clinic and v.doctor_id = p_doctor and v.visit_date = v_date;
+    begin
+      insert into public.visits (clinic_id, doctor_id, token, patient_name, phone, age, gender, slot, status, fee, payment_mode, paid, visit_date)
+      values (p_clinic, p_doctor, v_token, trim(p_patient), trim(p_phone),
+              coalesce(nullif(trim(p_age), ''), '-'),
+              coalesce(nullif(trim(p_gender), ''), 'M'),
+              coalesce(nullif(trim(p_slot), ''), 'Walk-in'),
+              'waiting', v_fee, 'Pending', false, v_date)
+      returning * into v_row;
+      return v_row;
+    exception when unique_violation then null;
+    end;
+  end loop;
+  raise exception 'Could not allocate a token, please try again';
+end $$;
+
+create or replace function public.add_clinic_member_by_email(p_clinic uuid, p_email text, p_role text default 'staff')
+returns table (member_user_id uuid, member_email text, member_role text)
+language plpgsql security definer set search_path = public, auth, pg_temp
+as $$
+declare v_uid uuid;
+begin
+  if not public.is_clinic_owner(p_clinic) then
+    raise exception 'Only the clinic owner can add staff' using errcode = '42501';
+  end if;
+  select u.id into v_uid from auth.users u where lower(u.email) = lower(trim(p_email));
+  if v_uid is null then
+    raise exception 'Is email ka account nahi hai. Pehle staff se sign up karwayein.' using errcode = '22023';
+  end if;
+  insert into public.clinic_members (clinic_id, user_id, role)
+  values (p_clinic, v_uid, coalesce(nullif(trim(p_role), ''), 'staff'))
+  on conflict (clinic_id, user_id) do update set role = excluded.role;
+  return query
+    select cm.user_id, u.email::text, cm.role
+      from public.clinic_members cm join auth.users u on u.id = cm.user_id
+     where cm.clinic_id = p_clinic and cm.user_id = v_uid;
+end $$;
+
+create or replace function public.list_clinic_members(p_clinic uuid)
+returns table (member_user_id uuid, member_email text, member_role text, member_since timestamptz)
+language sql stable security definer set search_path = public, auth, pg_temp as $$
+  select cm.user_id, u.email::text, cm.role, cm.created_at
+  from public.clinic_members cm join auth.users u on u.id = cm.user_id
+  where cm.clinic_id = p_clinic and public.is_clinic_member(p_clinic)
+  order by cm.created_at;
+$$;
+
+revoke all on function public.create_clinic_for_current_user(text, text, text) from public;
+revoke all on function public.register_visit(uuid, uuid, text, text, text, text, text) from public;
+revoke all on function public.add_clinic_member_by_email(uuid, text, text) from public;
+revoke all on function public.list_clinic_members(uuid) from public;
+
+grant execute on function public.create_clinic_for_current_user(text, text, text) to authenticated;
+grant execute on function public.register_visit(uuid, uuid, text, text, text, text, text) to authenticated;
+grant execute on function public.add_clinic_member_by_email(uuid, text, text) to authenticated;
+grant execute on function public.list_clinic_members(uuid) to authenticated;
+
+-- ------------------------------------------------- 5. triggers & integrity
+create or replace function public.touch_updated_at()
+returns trigger language plpgsql as $$
+begin new.updated_at = now(); return new; end $$;
+
+drop trigger if exists visits_touch_updated_at on public.visits;
+create trigger visits_touch_updated_at before update on public.visits
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists doctors_touch_updated_at on public.doctors;
+create trigger doctors_touch_updated_at before update on public.doctors
+  for each row execute function public.touch_updated_at();
+
+create or replace function public.guard_doctor_delete()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if exists (select 1 from public.visits v where v.doctor_id = old.id) then
+    raise exception 'Is doctor ke purane patients hain, delete nahi ho sakta' using errcode = '23503';
+  end if;
+  return old;
+end $$;
+
+drop trigger if exists doctors_block_delete_with_visits on public.doctors;
+create trigger doctors_block_delete_with_visits before delete on public.doctors
+  for each row execute function public.guard_doctor_delete();
+
+-- ------------------------------------------------------------- 6. indexes
+create index if not exists doctors_clinic_idx on public.doctors (clinic_id);
+create index if not exists clinic_members_user_idx on public.clinic_members (user_id);
+create index if not exists visits_clinic_date_idx on public.visits (clinic_id, visit_date);
+create index if not exists visits_doctor_idx on public.visits (doctor_id, visit_date);
+create index if not exists visits_follow_up_idx on public.visits (clinic_id, follow_up) where follow_up <> '';
+create index if not exists expenses_clinic_date_idx on public.expenses (clinic_id, expense_date);
+
+-- Repeating token numbers were possible before this constraint existed.
+create unique index if not exists visits_token_unique_idx
+  on public.visits (clinic_id, doctor_id, visit_date, token);
+
+-- ------------------------------------------------------------ 7. realtime
+do $$
+begin
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    create publication supabase_realtime;
+  end if;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['clinics','doctors','visits','clinic_members','expenses'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
+
+alter table public.clinics        replica identity full;
+alter table public.doctors        replica identity full;
+alter table public.visits         replica identity full;
+alter table public.clinic_members replica identity full;
+alter table public.expenses       replica identity full;
+
+-- ------------------------------------------------ 8. PostgREST schema list
+alter role authenticator set pgrst.db_schemas = 'public, storage, graphql_public';
+grant usage on schema storage to authenticator;
+notify pgrst, 'reload config';
