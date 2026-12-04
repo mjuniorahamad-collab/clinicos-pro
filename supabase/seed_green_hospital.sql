@@ -1,32 +1,42 @@
 -- ===========================================================================
--- clinicOS Pro — data backup taken from the OLD (mixed) project
--- project ref: ystbwwvoqojfmmbqopmm
--- taken: before migrating to the new dedicated project dntddhvtoqlqkclyfngi
+-- clinicOS Pro — restore the "Green Hospital" clinic on the DEDICATED project
 --
--- Only clinicOS rows are captured here. Nothing else from the old project
--- (storage bucket, storage objects, other apps) is included or touched.
+-- Source: the old shared project ystbwwvoqojfmmbqopmm (read-only, nothing was
+-- written back to it). Only clinicOS rows are reproduced here.
+--
+-- WHEN TO RUN: after the owner has signed up on the new project, so that
+-- auth.users has exactly one row. The membership is then attached to that user.
+-- Safe to re-run: it inserts nothing that already exists.
 -- ===========================================================================
 
--- clinics (1 row)
-insert into public.clinics (id, name, address, phone, review_url, owner_email, created_at)
-values (
-  '6814d4f0-1ef6-4042-b825-cefce48e1af7',
-  'Green Hospital',
-  'Near Police Station, Kandhla, Shamli (UP)',
-  '8630822181',
-  '',
-  'm.juniorahamad@gmail.com',
-  '2026-12-02 14:14:45.623606+00'
-);
+do $$
+declare
+  v_user uuid;
+  v_clinic constant uuid := '6814d4f0-1ef6-4042-b825-cefce48e1af7';
+  v_email text := 'm.juniorahamad@gmail.com';
+begin
+  select id into v_user from auth.users where lower(email) = lower(v_email);
 
--- clinic_members (1 row) — memberships are re-created from auth.users by
--- create_clinic_for_current_user() on the new project, because user ids there
--- are new. Kept here for reference only.
---   user_id  bfff6b9f-b8ec-4a43-8619-9b9f641157b8
---   email    m.juniorahamad@gmail.com
---   role     owner
---   clinic   6814d4f0-1ef6-4042-b825-cefce48e1af7
+  if v_user is null then
+    raise exception 'No account for % yet — sign up in the app first', v_email;
+  end if;
 
--- doctors  (0 rows)
--- visits   (0 rows)
--- expenses (0 rows)
+  insert into public.clinics (id, name, address, phone, review_url, owner_email, created_at)
+  values (v_clinic, 'Green Hospital', 'Near Police Station, Kandhla, Shamli (UP)',
+          '8630822181', '', v_email, '2026-12-02 14:14:45.623606+00')
+  on conflict (id) do nothing;
+
+  insert into public.clinic_members (clinic_id, user_id, role)
+  values (v_clinic, v_user, 'owner')
+  on conflict (clinic_id, user_id) do update set role = 'owner';
+
+  raise notice 'Green Hospital ready for %', v_email;
+end $$;
+
+-- Verification
+select c.name, c.id, c.owner_email, cm.role,
+       (select count(*) from public.doctors d where d.clinic_id = c.id) as doctors,
+       (select count(*) from public.visits v where v.clinic_id = c.id) as visits,
+       (select count(*) from public.expenses e where e.clinic_id = c.id) as expenses
+  from public.clinics c
+  join public.clinic_members cm on cm.clinic_id = c.id;
