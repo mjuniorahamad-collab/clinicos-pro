@@ -30,6 +30,17 @@
 --   So: nothing in this script references storage.* or auth.* except reads.
 --
 -- ---------------------------------------------------------------------------
+-- TWO ORDERING TRAPS (learned the hard way — the first two attempts rolled back)
+-- ---------------------------------------------------------------------------
+--   1. realtime detach must run as its OWN top-level statement. Inside a DO
+--      block the catalog cache is stale after the drop, so a later
+--      `drop table ... restrict` still sees the publication member and fails.
+--   2. `register_visit()` RETURNS public.visits (the row type), which is a
+--      normal dependency — the table cannot be restricted-dropped while the
+--      function exists. Function goes BEFORE the tables; the other functions
+--      (which only REFERENCE the tables from their bodies) can go after.
+--
+-- ---------------------------------------------------------------------------
 -- BASELINE FINGERPRINTS (captured 2026-12-04, before any change)
 -- ---------------------------------------------------------------------------
 --   storage.objects  files 14 | 859453 bytes | md5 b25aaab7b1a75a11c20cbda4264b6f33
@@ -118,17 +129,26 @@ begin
     end if;
   end loop;
 
-  ----------------------------------------------------------- functions
-  foreach f in array v_funcs loop
-    execute format('drop function if exists %s restrict', f);
-  end loop;
-  execute 'drop function if exists public.touch_updated_at() restrict';
+  ------------------------------------- function that returns a table type
+  -- `register_visit()` returns public.visits (row type = normal dependency),
+  -- so it must be dropped BEFORE the tables. Same for anything returning a
+  -- row type — check with pg_depend if a future table is added.
+  execute 'drop function if exists public.register_visit(uuid, uuid, text, text, text, text, text) restrict';
 
   -------------------------------------------------------------- tables
   -- Children first. `restrict` everywhere: a surprise FK or view => hard stop.
+  -- Policies, triggers and indexes are dropped together with their table.
   foreach t in array v_tables loop
     execute format('drop table if exists public.%I restrict', t);
   end loop;
+
+  ------------------------------------------------------- remaining functions
+  foreach f in array v_funcs loop
+    if f not like '%register_visit%' then
+      execute format('drop function if exists %s restrict', f);
+    end if;
+  end loop;
+  execute 'drop function if exists public.touch_updated_at() restrict';
 
   ------------------------------------------------------------- verify
   select count(*) into v_leftover from pg_tables
