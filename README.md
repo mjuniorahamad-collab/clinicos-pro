@@ -7,6 +7,10 @@ Multi-doctor clinic OS: token queue, vitals, prescriptions, billing and follow-u
 - **Backend:** Supabase (Postgres + Auth + Realtime), RLS enforced
 - **Hosting:** Vercel — production: https://clinicos-pro-ivory.vercel.app
 
+> **Deployment rule:** clinicOS Pro owns a **dedicated Supabase project**.
+> Never point it at a shared project or one that holds another app's tables.
+> Read this file first when provisioning a new environment.
+
 ## Auth
 
 Email + password through Supabase Auth. The session is persisted per device
@@ -43,10 +47,17 @@ src/components/Onboarding.tsx clinic setup for the first owner
 src/lib/clinic-store.ts     Supabase data layer (auth, CRUD, realtime)
 src/lib/useClinicData.ts    auth gating + live data hook
 supabase/migrations/        applied migrations (see below)
+supabase/000_clinicos_full_schema.sql  full schema in one file — new project bootstrap
+supabase/seed_green_hospital.sql       clinic row imported from the old project
 public/styles.css           glass theme
 ```
 
 ## Database migrations
+
+All migrations are applied to the **dedicated** clinicOS project
+(`dntddhvtoqlqkclyfngi`, ap-south-1). `supabase/000_clinicos_full_schema.sql`
+is the same end state in a single re-runnable file — use it to bootstrap any
+brand-new project.
 
 1. `20261202120000_auth_membership_rls_realtime.sql` — `clinic_members`, RLS
    policies, grant lockdown, `create_clinic_for_current_user()`,
@@ -65,10 +76,13 @@ npm install
 npm run dev                    # http://localhost:3000
 ```
 
-Required environment variables:
+Required environment variables (`.env.example`):
 
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` (current project uses the `sb_publishable_…` key)
+- `NEXT_PUBLIC_SUPABASE_URL` — the clinicOS project URL
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — the `sb_publishable_…` key of that project
+
+Both are public by design (they ship in the browser bundle); RLS is what protects
+the data. Never commit a `service_role` / `sb_secret_…` key.
 
 ## Deploy
 

@@ -1,5 +1,5 @@
 -- Auth, per-clinic membership, RLS lockdown and realtime for ClinicOS Pro.
--- Applied to project ystbwwvoqojfmmbqopmm.
+-- Applied to the dedicated clinicOS project (dntddhvtoqlqkclyfngi).
 create extension if not exists pgcrypto;
 
 create table if not exists public.clinic_members (
