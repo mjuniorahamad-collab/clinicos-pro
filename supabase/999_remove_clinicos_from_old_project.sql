@@ -1,81 +1,148 @@
 -- ===========================================================================
--- REMOVAL SCRIPT — clinicOS objects only, from the OLD shared project
---   project ref: ystbwwvoqojfmmbqopmm
+-- REMOVAL SCRIPT — clinicOS-only objects, from the OLD project
+--   project ref: ystbwwvoqojfmmbqopmm   (owner: school management system)
 --
--- ⚠️  DO NOT RUN until (a) clinicOS is verified live on dntddhvtoqlqkclyfngi
---     and (b) the owner has explicitly approved the removal.
+-- ⚠️  NOT EXECUTED. Runs only after the owner's explicit approval, and only
+--     after clinicOS is verified live on dntddhvtoqlqkclyfngi.
 --
--- What this script touches:  public.clinics, public.doctors, public.visits,
---                            public.clinic_members, public.expenses + the
---                            clinicOS functions/triggers/policies/indexes.
+-- ---------------------------------------------------------------------------
+-- AUDIT (read-only, done 2026-12-04) — what this project actually holds
+-- ---------------------------------------------------------------------------
+--   public schema, ALL tables:  clinics, clinic_members, doctors, expenses,
+--                               visits            ← every one is clinicOS
+--   public foreign keys pointing outside public:  none
+--   public views:               none
 --
--- What it must NEVER touch (and does not):
---   • storage.buckets / storage.objects  — 1 bucket, 14 files
---   • auth.users                          — the owner's login
---   • any other app's tables, extensions, or settings
+--   NOT clinicOS — must survive byte-identical:
+--     storage bucket  profile-photos   (private, 5 MB limit,
+--                                      created 2026-09-10, 14 files, 858 KB)
+--     storage objects 14 files under  photos/  (uploads 2026-09-15 … 2026-10-30)
+--     auth.users      1 row (the school owner's login)
+--     auth.*          sessions, identities, …
+--     realtime / storage / vault / supabase_migrations — untouched schemas
 --
--- Rollback: rerun supabase/000_clinicos_full_schema.sql + seed_green_hospital.sql
--- on this project (the clinic row is preserved in the repo).
+--   Evidence that profile-photos belongs to the SCHOOL app, not clinicOS:
+--     School-management-system/server/src/lib/storage/supabase.ts documents a
+--     PRIVATE bucket holding student/minor profile photos. clinicOS has no
+--     storage code at all (grep of src/ returns nothing).
+--     Bucket age (Sep 10) also predates clinicOS (created Dec 2).
+--
+--   So: nothing in this script references storage.* or auth.* except the
+--   read-only verification at the end.
 -- ===========================================================================
 
 -- ---------------------------------------------------------------- 0. LOOK
--- Run this block FIRST and read the output before running anything below.
-select 'clinics' as t, count(*) from public.clinics
-union all select 'clinic_members', count(*) from public.clinic_members
-union all select 'doctors',   count(*) from public.doctors
-union all select 'visits',    count(*) from public.visits
-union all select 'expenses',  count(*) from public.expenses;
-
-select 'storage.buckets' as t, count(*) from storage.buckets
-union all select 'storage.objects', count(*) from storage.objects
-union all select 'auth.users',      count(*) from auth.users;
-
--- Every public table that is NOT clinicOS — these must stay. Expect this list
--- to contain only the other app's tables (or nothing).
+-- Run these first and read the output. Both must match the audit above.
 select tablename from pg_tables
  where schemaname = 'public'
-   and tablename not in ('clinics','doctors','visits','clinic_members','expenses')
- order by 1;
+ order by 1;                       -- expect exactly the 5 clinicOS tables
 
--- ------------------------------------------------------- 1. realtime detach
+select (select count(*) from storage.buckets) as buckets,   -- expect 1
+       (select count(*) from storage.objects) as objects,   -- expect 14
+       (select count(*) from auth.users)      as auth_users -- expect 1
+;
+
+-- ------------------------------------------------- 1. GUARDED REMOVAL
+-- One statement = one transaction. Counts of the school's assets are captured
+-- before the drop and re-checked after; any change raises and rolls everything
+-- back. `restrict` (the default) means an unexpected dependency aborts the
+-- whole thing instead of silently cascading into someone else's object.
 do $$
-declare t text;
+declare
+  v_tables text[] := array['expenses','visits','doctors','clinic_members','clinics'];
+  v_funcs  text[] := array[
+    'public.register_visit(uuid, uuid, text, text, text, text, text)',
+    'public.create_clinic_for_current_user(text, text, text)',
+    'public.add_clinic_member_by_email(uuid, text, text)',
+    'public.list_clinic_members(uuid)',
+    'public.is_clinic_member(uuid)',
+    'public.is_clinic_owner(uuid)',
+    'public.guard_doctor_delete()'
+  ];
+  v_buckets_before bigint;
+  v_objects_before bigint;
+  v_users_before   bigint;
+  v_strangers      text;
+  v_leftover       bigint;
+  t text;
+  f text;
 begin
-  foreach t in array array['clinics','doctors','visits','clinic_members','expenses'] loop
+  ---------------------------------------------------------- pre-flight
+  select count(*) into v_buckets_before from storage.buckets;
+  select count(*) into v_objects_before from storage.objects;
+  select count(*) into v_users_before   from auth.users;
+
+  -- Refuse to run if any public table other than clinicOS exists: that would
+  -- mean this is somebody else's database, and `cascade` could reach it.
+  select string_agg(tablename, ', ') into v_strangers
+    from pg_tables
+   where schemaname = 'public'
+     and tablename <> all (v_tables);
+  if v_strangers is not null then
+    raise exception 'ABORT — unexpected tables in public: %. Nothing was dropped.', v_strangers;
+  end if;
+
+  -- Refuse to touch the school's bucket under any circumstance.
+  if exists (select 1 from storage.buckets where id <> 'profile-photos') then
+    raise exception 'ABORT — unexpected bucket found. Nothing was dropped.';
+  end if;
+
+  ------------------------------------------------------ realtime detach
+  foreach t in array v_tables loop
     if exists (select 1 from pg_publication_tables
-                where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+                where pubname = 'supabase_realtime'
+                  and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime drop table public.%I', t);
     end if;
   end loop;
+
+  ----------------------------------------------------------- functions
+  foreach f in array v_funcs loop
+    execute format('drop function if exists %s restrict', f);
+  end loop;
+  execute 'drop function if exists public.touch_updated_at() restrict';
+
+  -------------------------------------------------------------- tables
+  -- Children first. `restrict` everywhere: a surprise FK or view => hard stop.
+  foreach t in array v_tables loop
+    execute format('drop table if exists public.%I restrict', t);
+  end loop;
+
+  ------------------------------------------------------------- verify
+  select count(*) into v_leftover from pg_tables
+   where schemaname = 'public' and tablename = any (v_tables);
+  if v_leftover <> 0 then
+    raise exception 'ABORT — % clinicOS table(s) still present. Rolled back.', v_leftover;
+  end if;
+
+  if (select count(*) from storage.buckets) <> v_buckets_before
+     or (select count(*) from storage.objects) <> v_objects_before
+     or (select count(*) from auth.users)      <> v_users_before then
+    raise exception 'ABORT — school assets changed during the drop. Rolled back.';
+  end if;
+
+  raise notice 'Done. Dropped 5 clinicOS tables + 8 functions. Buckets %, objects %, auth users % unchanged.',
+    v_buckets_before, v_objects_before, v_users_before;
 end $$;
 
--- ------------------------------------------------------------- 2. functions
--- Dropped before the tables so no dependency errors. All are clinicOS-only.
-drop function if exists public.register_visit(uuid, uuid, text, text, text, text, text);
-drop function if exists public.create_clinic_for_current_user(text, text, text);
-drop function if exists public.add_clinic_member_by_email(uuid, text, text);
-drop function if exists public.list_clinic_members(uuid);
-drop function if exists public.is_clinic_member(uuid);
-drop function if exists public.is_clinic_owner(uuid);
-drop function if exists public.guard_doctor_delete();
-drop function if exists public.touch_updated_at();
-
--- --------------------------------------------------------------- 3. tables
--- Cascade order: children first, clinics last. `cascade` also removes the
--- remaining triggers, policies, indexes and grants belonging to these tables.
-drop table if exists public.expenses       cascade;
-drop table if exists public.visits         cascade;
-drop table if exists public.doctors        cascade;
-drop table if exists public.clinic_members cascade;
-drop table if exists public.clinics        cascade;
-
--- ----------------------------------------------------------------- 4. VERIFY
--- Expect: no rows for the five clinicOS tables.
+-- ------------------------------------------------------------- 2. VERIFY
 select tablename from pg_tables
  where schemaname = 'public'
    and tablename in ('clinics','doctors','visits','clinic_members','expenses');
+-- expect: 0 rows
 
--- Expect: 1 bucket, 14 objects — unchanged.
-select (select count(*) from storage.buckets) as buckets,
-       (select count(*) from storage.objects) as objects,
-       (select count(*) from auth.users)      as auth_users;
+select name as bucket, public, file_size_limit, created_at from storage.buckets;
+-- expect: profile-photos | false | 5242880 | 2026-09-10 …
+
+select (select count(*) from storage.objects) as objects   -- expect 14
+     , (select count(*) from auth.users)      as auth_users; -- expect 1
+
+select proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+ where n.nspname = 'public' and proname like '%clinic%';      -- expect 0 rows
+
+-- -------------------------------------------------------------------------
+-- Rollback, if anything looks wrong afterwards: re-run
+--   supabase/000_clinicos_full_schema.sql
+--   supabase/seed_green_hospital.sql
+-- on this project. The clinic row is preserved in the repo.
+-- ===========================================================================
