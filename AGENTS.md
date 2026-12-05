@@ -24,3 +24,27 @@ Rules:
   "set" / "not set".
 - If a secret does reach a transcript, say so plainly and recommend rotation.
   Do not claim it is safe, and do not claim an ability to delete it.
+
+## Email links and the "invalid or expired" trap
+
+Supabase auth links are **single-use credentials**. Corporate mail gateways
+(Outlook Safe Links, Mimecast, Proofpoint, Barracuda) fetch every URL in an
+inbound message to scan it, which *redeems* the token. The human click seconds
+later then fails with `otp_expired` — "Email link is invalid or has expired".
+
+Symptoms that confirm it:
+
+- `otp_expired` in Auth logs, or 403 on `/verify`, seconds after send
+- failure tracks the recipient's employer, not time
+- hovering the link shows `*.safelinks.protection.outlook.com`
+
+The app cannot fix this alone. The email template must also carry the code:
+**Authentication → Email Templates → Magic Link**, add `{{ .Token }}` (a
+six-digit code) and verify with `verifyOtp({ email, token, type: 'email' })`.
+A scanner can open a URL; it cannot type a code.
+
+Also turn **click tracking off** at the SMTP provider (Brevo). It rewrites every
+link in the template and the rewritten links do not work.
+
+`LinkProblem.tsx` exists so a spent link is never a dead end — it explains the
+situation and offers a resend.
