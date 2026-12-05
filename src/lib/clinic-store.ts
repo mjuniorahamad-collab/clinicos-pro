@@ -108,7 +108,7 @@ export function isSchemaCacheError(message: string): boolean {
 
 export function friendlyDbError(message: string): string {
   if (isSchemaCacheError(message)) {
-    return 'Supabase thodi der ke liye ready nahi hai (schema cache). 10-15 second ruk ke dobara try karein.';
+    return 'The database is briefly unavailable (schema cache). Wait 10-15 seconds and try again.';
   }
   return message;
 }

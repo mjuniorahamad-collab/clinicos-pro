@@ -248,12 +248,12 @@ export default function ClinicOSPro() {
     if (!store || !data.clinicId) return;
     if (!newVisit.name.trim() || !newVisit.phone.trim()) return;
     if (!newVisit.doctorId) {
-      notify('Pehle ek doctor add karein (Doctors & Staff tab).');
+      notify('Add a doctor first (Doctors & Staff tab).');
       return;
     }
     const phoneDigits = newVisit.phone.replace(/\D/g, '');
     if (phoneDigits.length < 10) {
-      notify('Patient ka phone number 10 digit ka hona chahiye.');
+      notify('The patient\'s phone number must be 10 digits.');
       return;
     }
     // Same patient + same doctor + still waiting = an accidental double tap.
@@ -265,7 +265,7 @@ export default function ClinicOSPro() {
           v.status !== 'completed'
       )
     ) {
-      notify('Is patient ka token is doctor ke paas pehle se pending hai — queue check karein.');
+      notify('This patient already has a pending token with this doctor — check the queue.');
       return;
     }
     const doc = doctors.find(d => d.id === newVisit.doctorId);
@@ -346,7 +346,7 @@ export default function ClinicOSPro() {
     if (!newExpense.title.trim() || !newExpense.amount) return;
     const amount = Number(newExpense.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      notify('Kharcha ka amount 0 se bada hona chahiye.');
+      notify('The expense amount must be greater than 0.');
       return;
     }
     const { error } = await store.addExpense(data.clinicId, {
@@ -472,7 +472,7 @@ export default function ClinicOSPro() {
     { id: 'queue', label: 'OPD Queue', icon: <Stethoscope className="w-4 h-4" /> },
     { id: 'followups', label: 'Follow-ups', icon: <Bell className="w-4 h-4" /> },
     { id: 'patients', label: 'Patients', icon: <Users className="w-4 h-4" /> },
-    { id: 'billing', label: 'Billing & Hisaab', icon: <Receipt className="w-4 h-4" />, ownerOnly: true },
+    { id: 'billing', label: 'Billing & Accounts', icon: <Receipt className="w-4 h-4" />, ownerOnly: true },
     { id: 'doctors', label: 'Doctors & Staff', icon: <UserPlus className="w-4 h-4" />, ownerOnly: true },
     { id: 'settings', label: 'Clinic Settings', icon: <Settings className="w-4 h-4" />, ownerOnly: true },
   ];
@@ -483,10 +483,10 @@ export default function ClinicOSPro() {
       <div className="glass-bg grid min-h-dvh w-full place-items-center p-6 text-center">
         <div className="max-w-md text-slate-200">
           <ShieldCheck className="w-8 h-8 mx-auto mb-3 text-amber-300" />
-          <h1 className="font-bold text-lg text-white">Supabase configure karein</h1>
+          <h1 className="font-bold text-lg text-white">Configure Supabase</h1>
           <p className="mt-1 text-sm">
-            <code>NEXT_PUBLIC_SUPABASE_URL</code> aur <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> set
-            karke app reload karein.
+            <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> must be set,
+            then reload the app.
           </p>
         </div>
       </div>
@@ -496,7 +496,7 @@ export default function ClinicOSPro() {
   if (data.loading) {
     return (
       <div className="glass-bg grid min-h-dvh w-full place-items-center text-slate-300">
-        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> ClinicOS load ho raha hai…
+        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> Loading ClinicOS…
       </div>
     );
   }
@@ -689,7 +689,7 @@ export default function ClinicOSPro() {
             className="w-full bg-slate-800 text-white text-xs font-semibold px-3 py-2 rounded-xl border border-slate-700 focus:outline-none"
           >
             <option value="owner" disabled={!isOwner}>
-              {isOwner ? 'Owner / Admin (full access)' : 'Owner / Admin — aapke paas access nahi'}
+              {isOwner ? 'Owner / Admin (full access)' : 'Owner / Admin — no access for this account'}
             </option>
             <option value="reception">Receptionist (Front Desk)</option>
             {doctors.map(d => (
@@ -715,7 +715,7 @@ export default function ClinicOSPro() {
                  activeTab === 'queue' ? (actingRole === 'owner' ? 'Live OPD Queue' : actingRole === 'reception' ? 'Reception Front Desk' : `${activeDoc?.name}'s Desk`) :
                  activeTab === 'followups' ? 'Follow-up Reminders' :
                  activeTab === 'patients' ? 'Patient Directory' :
-                 activeTab === 'billing' ? 'Billing & Hisaab' :
+                 activeTab === 'billing' ? 'Billing & Accounts' :
                  activeTab === 'doctors' ? 'Doctors & Staff' : 'Clinic Settings'}
               </h2>
             </div>
@@ -783,8 +783,8 @@ export default function ClinicOSPro() {
 
           {actingRole !== 'owner' && (
             <p className="text-xs text-slate-500">
-              Aap <strong>{actingRole === 'reception' ? 'Reception' : activeDoc?.name || 'Doctor'}</strong> ke
-              desk par hain — ye dropdown sirf view badalta hai, access Supabase par control hota hai.
+              You are at the <strong>{actingRole === 'reception' ? 'Reception' : activeDoc?.name || 'Doctor'}</strong>
+              desk — this dropdown only changes your view; access is enforced by the database.
             </p>
           )}
 
@@ -883,10 +883,10 @@ export default function ClinicOSPro() {
 
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between">
                   <div>
-                    <h3 className="font-bold text-slate-900 mb-3 text-sm">Daily Expenses (Kharcha)</h3>
+                    <h3 className="font-bold text-slate-900 mb-3 text-sm">Daily Expenses</h3>
                     <div className="space-y-2 max-h-48 overflow-y-auto">
                       {expenses.length === 0 && (
-                        <p className="text-xs text-slate-400 py-2">Aaj koi kharcha darj nahi hai.</p>
+                        <p className="text-xs text-slate-400 py-2">No expenses recorded today.</p>
                       )}
                       {expenses.map(exp => (
                         <div key={exp.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 text-xs">
@@ -1181,7 +1181,7 @@ export default function ClinicOSPro() {
                           <div className="flex items-center gap-2">
                             <button
                               onClick={() => {
-                                const msg = `*${clinic.name}*\nNamaste ${v.name} ji, aapka ${doc?.name || 'Doctor'} ke saath follow-up (${v.followUp}) due hai. Kripya clinic visit karein ya reply karke apna token book karwayein.`;
+                                const msg = `*${clinic.name}*\nDear ${v.name}, your follow-up with ${doc?.name || 'Doctor'} is due (${v.followUp}). Please visit the clinic or reply to book your token.`;
                                 window.open(`https://wa.me/91${v.phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`, '_blank');
                               }}
                               className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
@@ -1286,11 +1286,11 @@ export default function ClinicOSPro() {
               <div className="grid md:grid-cols-3 gap-4">
                 <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
                   <h3 className="font-bold text-slate-900 mb-3 flex items-center gap-2">
-                    <Receipt className="w-4 h-4 text-rose-600" /> Aaj ka Kharcha ({expenses.length})
+                    <Receipt className="w-4 h-4 text-rose-600" /> Today&apos;s Expenses ({expenses.length})
                   </h3>
                   <div className="space-y-2 max-h-64 overflow-y-auto">
                     {expenses.length === 0 && (
-                      <p className="text-xs text-slate-400">Aaj koi kharcha darj nahi hai.</p>
+                      <p className="text-xs text-slate-400">No expenses recorded today.</p>
                     )}
                     {expenses.map(exp => (
                       <div key={exp.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 text-sm">
@@ -1306,7 +1306,7 @@ export default function ClinicOSPro() {
                   </div>
                   <div className="mt-3 pt-3 border-t border-slate-200 flex flex-wrap gap-2">
                     <input
-                      placeholder="Kharcha title (e.g. Chai, Salary)"
+                      placeholder="Expense title (e.g. Tea, Salary)"
                       value={newExpense.title}
                       onChange={e => setNewExpense({ ...newExpense, title: e.target.value })}
                       className="flex-1 min-w-[10rem] px-3 py-1.5 text-sm border border-slate-200 rounded-xl"
@@ -1330,7 +1330,7 @@ export default function ClinicOSPro() {
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-2 text-sm">
                   <h3 className="font-bold text-slate-900 mb-1">Hisaab</h3>
                   <div className="flex justify-between"><span className="text-slate-500">Collection</span><span className="font-semibold text-emerald-700">₹{totalCollected}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-500">Kharcha</span><span className="font-semibold text-rose-600">₹{totalExpenses}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Expenses</span><span className="font-semibold text-rose-600">₹{totalExpenses}</span></div>
                   <div className="flex justify-between"><span className="text-slate-500">Pending</span><span className="font-semibold text-amber-700">₹{pendingTotal}</span></div>
                   <div className="flex justify-between pt-2 border-t border-slate-200">
                     <span className="font-bold">Net Profit</span>
@@ -1361,7 +1361,7 @@ export default function ClinicOSPro() {
                           const { error } = await store.removeDoctor(d.id);
                           if (error) {
                             notify(
-                              'Is doctor ke naam par purane patients hain, isliye delete nahi ho sakta. Pehle unhe transfer karein.'
+                              'This doctor has past patients, so they cannot be deleted. Transfer those patients first.'
                             );
                             return;
                           }
@@ -1375,7 +1375,7 @@ export default function ClinicOSPro() {
                   </div>
                 ))}
                 {doctors.length === 0 && (
-                  <p className="text-xs text-slate-400">Abhi koi doctor add nahi hai — right side se add karein.</p>
+                  <p className="text-xs text-slate-400">No doctors yet — add one from the right.</p>
                 )}
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3 h-fit">
@@ -1391,7 +1391,7 @@ export default function ClinicOSPro() {
                     if (!newDoc.name || !store || !data.clinicId) return;
                     const fee = Number(newDoc.fee);
                     if (!Number.isFinite(fee) || fee < 0) {
-                      notify('OPD fee ek valid number hona chahiye.');
+                      notify('The OPD fee must be a valid number.');
                       return;
                     }
                     const { error } = await store.addDoctor(data.clinicId, {
@@ -1439,7 +1439,7 @@ export default function ClinicOSPro() {
               <button
                 onClick={async () => {
                   if (!clinicDraft.name.trim()) {
-                    notify('Clinic ka naam khaali nahi ho sakta.');
+                    notify('The clinic name cannot be empty.');
                     return;
                   }
                   if (!store || !data.clinicId) return;
@@ -1450,7 +1450,7 @@ export default function ClinicOSPro() {
                     return;
                   }
                   clinicDirtyRef.current = false;
-                  setBanner({ tone: 'ok', text: 'Clinic profile save ho gaya.' });
+                  setBanner({ tone: 'ok', text: 'Clinic profile saved.' });
                 }}
                 className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold"
               >
@@ -1466,13 +1466,13 @@ export default function ClinicOSPro() {
                 <ShieldCheck className="w-5 h-5 text-emerald-600" /> Staff Access
               </div>
               <p className="text-xs text-slate-500">
-                Staff pehle isi email se account banayein, phir yahan se access dein. Unhe aapki
-                clinic ka queue turant dikhne lagega.
+                Staff should sign up with this email first, then grant access here. They will
+                immediately see this clinic&apos;s queue.
               </p>
 
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
                 {data.members.length === 0 && (
-                  <p className="px-3 py-2 text-xs text-slate-500">Sirf aap hi member hain.</p>
+                  <p className="px-3 py-2 text-xs text-slate-500">You are the only member.</p>
                 )}
                 {data.members.map(m => (
                   <div key={m.member_user_id} className="flex items-center gap-2 px-3 py-2 text-sm">
@@ -1521,7 +1521,7 @@ export default function ClinicOSPro() {
                     setInviteMsg(null);
                     const { error } = await store.addMember(data.clinicId, invite.email.trim(), invite.role);
                     if (error) { setInviteMsg({ ok: false, text: error }); return; }
-                    setInviteMsg({ ok: true, text: `${invite.email.trim()} ko access mil gaya.` });
+                    setInviteMsg({ ok: true, text: `Access granted to ${invite.email.trim()}.` });
                     setInvite({ email: '', role: invite.role });
                     await data.refresh();
                   }}

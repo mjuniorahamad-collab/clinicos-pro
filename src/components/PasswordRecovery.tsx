@@ -38,11 +38,11 @@ export default function PasswordRecovery({
     setError(null);
 
     if (password.length < 6) {
-      setError('Password kam se kam 6 characters ka hona chahiye.');
+      setError('Password must be at least 6 characters.');
       return;
     }
     if (password !== confirm) {
-      setError('Dono password match nahi kar rahe.');
+      setError('The two passwords do not match.');
       return;
     }
 
@@ -68,8 +68,8 @@ export default function PasswordRecovery({
             <ShieldCheck className="h-6 w-6 text-white" />
           </div>
           <div className="text-left">
-            <h1 className="text-lg font-bold leading-tight text-white">Naya password set karein</h1>
-            <p className="text-[11px] text-slate-300">Reset link verify ho gaya</p>
+            <h1 className="text-lg font-bold leading-tight text-white">Set a new password</h1>
+            <p className="text-[11px] text-slate-300">Your reset link has been verified</p>
           </div>
         </div>
 
@@ -79,7 +79,7 @@ export default function PasswordRecovery({
         >
           {saved ? (
             <p className="rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-sm text-emerald-100">
-              Password set ho gaya. Ab naye password se sign in karein…
+              Password updated. Sign in with your new password…
             </p>
           ) : (
             <>
@@ -92,7 +92,7 @@ export default function PasswordRecovery({
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="kam se kam 6 characters"
+                  placeholder="at least 6 characters"
                   className="w-full rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-white placeholder:text-slate-400 outline-none focus:border-emerald-300"
                 />
               </label>
@@ -106,7 +106,7 @@ export default function PasswordRecovery({
                   autoComplete="new-password"
                   value={confirm}
                   onChange={(e) => setConfirm(e.target.value)}
-                  placeholder="dobara likhein"
+                  placeholder="type it again"
                   className="w-full rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-white placeholder:text-slate-400 outline-none focus:border-emerald-300"
                 />
               </label>
@@ -127,7 +127,7 @@ export default function PasswordRecovery({
                 disabled={busy}
                 className="w-full rounded-xl bg-emerald-600 py-2.5 font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
               >
-                {busy ? 'Saving…' : 'Password save karein'}
+                {busy ? 'Saving…' : 'Save password'}
               </button>
 
               <button
@@ -138,7 +138,7 @@ export default function PasswordRecovery({
                 }}
                 className="w-full text-center text-[11px] font-semibold text-slate-300 underline-offset-2 hover:text-white hover:underline"
               >
-                Cancel karein aur sign in karein
+                Cancel and sign in
               </button>
             </>
           )}

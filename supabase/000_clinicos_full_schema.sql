@@ -186,7 +186,7 @@ begin
     exception when unique_violation then null;
     end;
   end loop;
-  raise exception 'Could not allocate a token, please try again';
+  raise exception 'Could not allocate a token. Please try again.';
 end $$;
 
 create or replace function public.add_clinic_member_by_email(p_clinic uuid, p_email text, p_role text default 'staff')
@@ -200,7 +200,7 @@ begin
   end if;
   select u.id into v_uid from auth.users u where lower(u.email) = lower(trim(p_email));
   if v_uid is null then
-    raise exception 'Is email ka account nahi hai. Pehle staff se sign up karwayein.' using errcode = '22023';
+    raise exception 'No account exists for this email. Ask the staff member to sign up first.' using errcode = '22023';
   end if;
   insert into public.clinic_members (clinic_id, user_id, role)
   values (p_clinic, v_uid, coalesce(nullif(trim(p_role), ''), 'staff'))
@@ -247,7 +247,7 @@ create or replace function public.guard_doctor_delete()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   if exists (select 1 from public.visits v where v.doctor_id = old.id) then
-    raise exception 'Is doctor ke purane patients hain, delete nahi ho sakta' using errcode = '23503';
+    raise exception 'This doctor has past patients and cannot be deleted. Transfer them first.' using errcode = '23503';
   end if;
   return old;
 end $$;

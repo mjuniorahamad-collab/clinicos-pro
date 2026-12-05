@@ -7,13 +7,13 @@ import {
 import './landing.css';
 
 export const metadata: Metadata = {
-  title: 'ClinicOS Pro — Apne clinic ka poora system, ek screen par',
+  title: 'ClinicOS Pro — Your whole clinic on one screen',
   description:
-    'Multi-doctor clinic OS for Indian OPD: token queue, vitals, prescriptions, billing, follow-ups and expenses — with live sync across every device.',
+    'Multi-doctor clinic OS for Indian OPD: token queue, vitals, prescriptions, billing, follow-ups and expenses, with live sync across every device.',
   openGraph: {
-    title: 'ClinicOS Pro — Apne clinic ka poora system, ek screen par',
+    title: 'ClinicOS Pro — Your whole clinic on one screen',
     description:
-      'Token queue, vitals, prescription, hisaab and follow-ups. Live sync on phone, tablet and reception computer.',
+      'Token queue, vitals, prescriptions, billing and follow-ups. Live sync on phone, tablet and reception computer.',
     type: 'website',
   },
 };
@@ -21,69 +21,69 @@ export const metadata: Metadata = {
 const features = [
   {
     icon: Activity,
-    title: 'Token queue, live',
+    title: 'Token queue, in real time',
     body:
-      'Reception token deta hai, doctor ke screen par turant dikh jata hai. Do receptionist ek saath token dein to bhi number kabhi repeat nahi hota.',
+      'The front desk issues a token and it appears on the doctor\'s screen instantly. Even if two receptionists issue tokens at the same moment, a number is never repeated.',
   },
   {
     icon: Stethoscope,
-    title: 'Doctor-wise OPD',
+    title: 'Per-doctor OPD',
     body:
-      'Har doctor ka apna token series, apna fee aur apna colour. Ek clinic me 5 doctors, sab alag-alag queue.',
+      'Every doctor gets their own token series, fee and colour. Five doctors in one clinic, five separate queues.',
   },
   {
     icon: ClipboardList,
-    title: 'Vitals aur prescription',
+    title: 'Vitals and prescriptions',
     body:
-      'BP, temp, weight, SpO2 — sab patient card me. Rx aur lab tests likhiye, patient ki poori history saath chalti hai.',
+      'BP, temperature, weight and SpO2 live on the patient card. Write the prescription and lab tests, and the full history travels with the patient.',
   },
   {
     icon: Printer,
-    title: 'Print aur WhatsApp',
+    title: 'Print and WhatsApp',
     body:
-      'Prescription, receipt aur visit slip ek click me print. Patient ko details WhatsApp par bhejein — seedha unke phone par.',
+      'Print the prescription, receipt and visit slip in one click. Send the details to the patient on WhatsApp, straight to their phone.',
   },
   {
     icon: IndianRupee,
-    title: 'Hisaab aur kharch',
+    title: 'Billing and expenses',
     body:
-      'Aaj ki collection, doctor-wise kamai, pending payment aur clinic ka kharcha — dashboard par ek nazar me.',
+      'Today\'s collection, earnings per doctor, pending payments and clinic expenses — all on one dashboard.',
   },
   {
     icon: Users,
-    title: 'Team ke roles',
+    title: 'Team roles',
     body:
-      'Owner, doctor aur receptionist — har role ko sirf wahi dikhta hai jiska access hai. Owner staff ko email se add karta hai.',
+      'Owner, doctor and receptionist — each role sees only what it is allowed to. The owner adds staff by email.',
   },
 ];
 
 const steps = [
-  { n: '01', t: 'Account banaiye', d: 'Email aur password. Bas 30 second.' },
-  { n: '02', t: 'Clinic setup', d: 'Naam, address, phone — ek hi screen.' },
-  { n: '03', t: 'Doctors add kariye', d: 'Naam, specialty, OPD fee.' },
-  { n: '04', t: 'Token dena shuru', d: 'Queue, vitals, print — sab ready.' },
+  { n: '01', t: 'Create an account', d: 'Email and password. Takes 30 seconds.' },
+  { n: '02', t: 'Set up the clinic', d: 'Name, address and phone — one screen.' },
+  { n: '03', t: 'Add your doctors', d: 'Name, specialty and OPD fee.' },
+  { n: '04', t: 'Start issuing tokens', d: 'Queue, vitals and printing — all ready.' },
 ];
 
 const faqs = [
   {
-    q: 'Data kahan store hota hai?',
-    a: 'Postgres database par, Mumbai (ap-south-1) region me — aapke data ke liye alag dedicated Supabase project, kisi doosre app ke saath share nahi hota.',
+    q: 'Where is our data stored?',
+    a: 'In a Postgres database in the Mumbai (ap-south-1) region, on a dedicated Supabase project that belongs to this clinic only. It is never shared with another app.',
   },
   {
-    q: 'Ek account kitne doctors chala sakta hai?',
-    a: 'Jitne chahein. Har doctor ka apna token series, fee aur colour hota hai, aur sab ek hi clinic ke andar.',
+    q: 'How many doctors can one account run?',
+    a: 'As many as you need. Each doctor gets their own token series, fee and colour, all inside the same clinic.',
   },
   {
-    q: 'Reception aur doctor, dono par kaam karega?',
-    a: 'Haan. Ek hi login multiple devices par — reception ka computer, doctor ka laptop, aapka phone. Ek jagah token do, sab jagah turant dikhega.',
+    q: 'Does it work for both the front desk and the doctor?',
+    a: 'Yes. One login on multiple devices — the reception computer, the doctor\'s laptop, your phone. Issue a token once and it appears everywhere instantly.',
   },
   {
-    q: 'Internet band ho jaye to?',
-    a: 'App ko internet chahiye, kyunki data live sync hota hai. Connection wapas aane par app khud refresh kar leta hai — kuch manually karne ki zarurat nahi.',
+    q: 'What if the internet drops?',
+    a: 'The app needs a connection because data syncs live. When the connection returns, the app refreshes on its own — nothing to do manually.',
   },
   {
-    q: 'Password bhool gaya to?',
-    a: 'Login screen par "Password bhool gaye?" — reset link email par aa jayega.',
+    q: 'What if I forget my password?',
+    a: 'Use "Forgot password?" on the sign-in screen — a reset link arrives by email.',
   },
 ];
 
@@ -100,11 +100,11 @@ export default function WelcomePage() {
 
           <nav className="lp-nav-links">
             <a href="#features">Features</a>
-            <a href="#how">Kaise chalta hai</a>
+            <a href="#how">How it works</a>
             <a href="#security">Data</a>
-            <a href="#faq">Sawaal</a>
+            <a href="#faq">FAQ</a>
             <Link href="/" className="lp-btn lp-btn-primary lp-nav-cta">
-              App kholiye <ArrowRight size={15} />
+              Open the app <ArrowRight size={15} />
             </Link>
           </nav>
         </div>
@@ -118,22 +118,22 @@ export default function WelcomePage() {
           </span>
 
           <h1 className="lp-h1">
-            Apne clinic ka poora system,{' '}
-            <span className="lp-h1-accent">ek screen par.</span>
+            Your whole clinic{' '}
+            <span className="lp-h1-accent">on one screen.</span>
           </h1>
 
           <p className="lp-lede">
-            Token queue, vitals, prescription, billing aur hisaab — sab ek jagah.
-            Reception token deta hai, doctor ke screen par turant pahunchta hai,
-            aur din ka hisaab khud ban jata hai.
+            Token queue, vitals, prescriptions, billing and accounts — all in one
+            place. The front desk issues a token, it reaches the doctor&apos;s screen
+            instantly, and the day&apos;s accounts add themselves up.
           </p>
 
           <div className="lp-cta-row">
             <Link href="/" className="lp-btn lp-btn-primary">
-              App kholiye — free <ArrowRight size={15} />
+              Open the app — free <ArrowRight size={15} />
             </Link>
             <a href="#how" className="lp-btn lp-btn-ghost">
-              Kaise chalta hai
+              How it works
             </a>
           </div>
 
@@ -224,10 +224,10 @@ export default function WelcomePage() {
       <section className="lp-section" id="features">
         <div className="lp-wrap">
           <span className="lp-eyebrow">Features</span>
-          <h2 className="lp-h2">Jo clinic rozana chalane ke liye chahiye — bas wahi.</h2>
+          <h2 className="lp-h2">Everything a clinic needs every day — and nothing else.</h2>
           <p className="lp-section-lede">
-            Koi extra button nahi, koi training nahi. Reception 10 minute me seekh
-            jata hai, doctor ko sirf queue dekhni hoti hai.
+            No extra buttons, no training. The front desk is fluent in ten minutes,
+            and the doctor only has to watch the queue.
           </p>
 
           <div className="lp-grid">
@@ -248,7 +248,7 @@ export default function WelcomePage() {
       <section className="lp-section" id="how" style={{ paddingTop: 0 }}>
         <div className="lp-wrap">
           <span className="lp-eyebrow">Setup</span>
-          <h2 className="lp-h2">Chaar step, aur clinic chalu.</h2>
+          <h2 className="lp-h2">Four steps and the clinic is live.</h2>
 
           <div className="lp-steps">
             {steps.map((s) => (
@@ -267,11 +267,11 @@ export default function WelcomePage() {
         <div className="lp-wrap lp-split">
           <div>
             <span className="lp-eyebrow">Data aur safety</span>
-            <h2 className="lp-h2">Aapka data — sirf aapka.</h2>
+            <h2 className="lp-h2">Your data — only yours.</h2>
             <p className="lp-section-lede">
-              Har clinic ka data alag rehta hai, database ke andar hi. Kisi doosre
-              clinic ka staff aapka kuch nahi dekh sakta, chahe wo link hi kyun na
-              khol le.
+              Every clinic&apos;s data stays separate, enforced inside the database
+              itself. No one from another clinic can read yours, even if they open
+              the link directly.
             </p>
 
             <ul className="lp-list">
@@ -279,21 +279,21 @@ export default function WelcomePage() {
                 <span className="lp-tick">✓</span>
                 <span>
                   <strong>Row-level security</strong> — har query par database khud
-                  check karta hai ki aap us clinic ke member hain ya nahi.
+                  checks whether you belong to that clinic.
                 </span>
               </li>
               <li>
                 <span className="lp-tick">✓</span>
                 <span>
-                  <strong>Alag database</strong> — clinic ka data apne dedicated
-                  project me, kisi doosre app ke saath share nahi.
+                  <strong>Dedicated database</strong> — this clinic&apos;s data lives on
+                  its own project, never shared with another app.
                 </span>
               </li>
               <li>
                 <span className="lp-tick">✓</span>
                 <span>
-                  <strong>Role-based access</strong> — receptionist hisaab nahi chhed
-                  sakta, doctor staff add nahi kar sakta.
+                  <strong>Role-based access</strong> — a receptionist cannot touch
+                  the accounts, and a doctor cannot add staff.
                 </span>
               </li>
               <li>
@@ -338,8 +338,8 @@ export default function WelcomePage() {
       {/* ------------------------------------------------------------- faq */}
       <section className="lp-section" id="faq" style={{ paddingTop: 0 }}>
         <div className="lp-wrap">
-          <span className="lp-eyebrow">Sawaal</span>
-          <h2 className="lp-h2">Jo sabse zyada poocha jata hai.</h2>
+          <span className="lp-eyebrow">FAQ</span>
+          <h2 className="lp-h2">What we get asked most.</h2>
 
           <div className="lp-faq">
             {faqs.map((f) => (
@@ -355,14 +355,14 @@ export default function WelcomePage() {
       {/* --------------------------------------------------------- final cta */}
       <div className="lp-wrap">
         <div className="lp-final">
-          <h2>Aaj hi apna clinic chalu kariye.</h2>
+          <h2>Get your clinic running today.</h2>
           <p>
-            Account banaiye, clinic ka naam daaliye, aur pehla token dene ke liye
-            taiyar. Koi credit card nahi, koi setup call nahi.
+            Create an account, enter the clinic&apos;s name, and you are ready to issue
+            the first token. No credit card, no setup call.
           </p>
           <div className="lp-final-ctas">
             <Link href="/" className="lp-btn lp-btn-primary">
-              App kholiye <ArrowRight size={15} />
+              Open the app <ArrowRight size={15} />
             </Link>
             <a
               href="https://wa.me/?text=ClinicOS%20Pro%20ke%20baare%20me%20jaanna%20hai"
@@ -370,7 +370,7 @@ export default function WelcomePage() {
               target="_blank"
               rel="noopener noreferrer"
             >
-              <MessageCircle size={15} /> WhatsApp par poochhiye
+              <MessageCircle size={15} /> Ask on WhatsApp
             </a>
           </div>
         </div>
@@ -379,11 +379,11 @@ export default function WelcomePage() {
       {/* ---------------------------------------------------------- footer */}
       <footer className="lp-footer">
         <div className="lp-wrap lp-footer-inner">
-          <span>© {new Date().getFullYear()} ClinicOS Pro — clinic management ke liye banaya gaya.</span>
+          <span>© {new Date().getFullYear()} ClinicOS Pro — built for clinic management.</span>
           <div className="lp-footer-links">
             <Link href="/">App</Link>
             <a href="#features">Features</a>
-            <a href="#faq">Sawaal</a>
+            <a href="#faq">FAQ</a>
           </div>
         </div>
       </footer>
