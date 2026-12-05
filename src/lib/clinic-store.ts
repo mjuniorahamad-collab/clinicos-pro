@@ -19,7 +19,11 @@ export type DoctorRow = {
   clinic_id: string | null;
   name: string;
   specialty: string;
+  /** Degrees shown after the name. Required on printed prescriptions. */
+  qualification: string;
   reg_no: string | null;
+  /** State Medical Council the registration belongs to. */
+  council: string;
   fee: number;
   color: string | null;
   active: boolean | null;
@@ -144,7 +148,15 @@ export type ClinicStore = {
   loadDoctors(clinicId: string): Promise<DoctorRow[]>;
   addDoctor(
     clinicId: string,
-    input: { name: string; specialty: string; regNo: string; fee: number; color?: string }
+    input: {
+      name: string;
+      specialty: string;
+      qualification: string;
+      regNo: string;
+      council: string;
+      fee: number;
+      color?: string;
+    }
   ): Promise<{ error?: string }>;
   updateDoctor(id: string, patch: Partial<DoctorRow>): Promise<{ error?: string }>;
   removeDoctor(id: string): Promise<{ error?: string }>;
@@ -361,7 +373,9 @@ export function createClinicStore(): ClinicStore | null {
         clinic_id: clinicId,
         name: input.name,
         specialty: input.specialty || 'General OPD',
+        qualification: input.qualification ?? '',
         reg_no: input.regNo,
+        council: input.council ?? '',
         fee: input.fee,
         color: input.color ?? 'bg-indigo-600',
         active: true,

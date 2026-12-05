@@ -25,7 +25,12 @@ create table if not exists public.doctors (
   clinic_id uuid references public.clinics(id) on delete cascade,
   name text not null,
   specialty text not null default 'General OPD',
+  -- A printed prescription must carry the prescriber's recognised degrees and
+  -- the registration number with the council that issued it:
+  -- IMC (Professional Conduct) Regulations 2002, clauses 1.4.1, 3.7.2 and 7.13.
+  qualification text not null default '',
   reg_no text default '',
+  council text not null default '',
   fee integer not null default 300,
   color text default 'bg-blue-600',
   active boolean default true,

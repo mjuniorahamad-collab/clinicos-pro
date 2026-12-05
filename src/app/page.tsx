@@ -15,11 +15,57 @@ import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import PasswordRecovery from '../components/PasswordRecovery';
 
+/**
+ * State Medical Councils. A prescription must name the council that issued the
+ * registration (IMC 2002, clause 7.13), so this is a picklist rather than free
+ * text — free text is how typos end up printed on a legal document.
+ */
+const COUNCILS = [
+  'Andhra Pradesh Medical Council',
+  'Arunachal Pradesh Medical Council',
+  'Assam Medical Council',
+  'Bihar Medical Council',
+  'Chhattisgarh Medical Council',
+  'Delhi Medical Council',
+  'Goa Medical Council',
+  'Gujarat Medical Council',
+  'Haryana Medical Council',
+  'Himachal Pradesh Medical Council',
+  'Jammu & Kashmir Medical Council',
+  'Jharkhand Medical Council',
+  'Karnataka Medical Council',
+  'Kerala Medical Council',
+  'Madhya Pradesh Medical Council',
+  'Maharashtra Medical Council',
+  'Manipur Medical Council',
+  'Meghalaya Medical Council',
+  'Mizoram Medical Council',
+  'Nagaland Medical Council',
+  'Odisha Medical Council',
+  'Puducherry Medical Council',
+  'Punjab Medical Council',
+  'Rajasthan Medical Council',
+  'Sikkim Medical Council',
+  'Tamil Nadu Medical Council',
+  'Telangana State Medical Council',
+  'Tripura Medical Council',
+  'Uttar Pradesh Medical Council',
+  'Uttarakhand Medical Council',
+  'West Bengal Medical Council',
+  'Dental Council of India',
+  'National Medical Commission (NMC)',
+  'Other / not listed',
+];
+
 interface Doctor {
   id: string;
   name: string;
   specialty: string;
+  /** Degrees after the name, e.g. "MBBS, MD". */
+  qualification: string;
   regNo: string;
+  /** State Medical Council the registration belongs to. */
+  council: string;
   fee: number;
   color: string;
   active: boolean;
@@ -110,7 +156,12 @@ export default function ClinicOSPro() {
   });
   const [rxInput, setRxInput] = useState({ medicine: '', dosage: '1-0-1', days: '5 days' });
   const [newExpense, setNewExpense] = useState({ title: '', amount: '', category: 'Clinic' });
-  const [newDoc, setNewDoc] = useState({ name: '', specialty: '', regNo: '', fee: '300' });
+  const [newDoc, setNewDoc] = useState({
+    name: '', specialty: '', qualification: '', regNo: '', council: '', fee: '300',
+  });
+  // Inline editor for an existing doctor. Printing a prescription with a wrong
+  // registration number is a compliance problem, so this must be correctable.
+  const [editingDoc, setEditingDoc] = useState<Doctor | null>(null);
   const [invite, setInvite] = useState({ email: '', role: 'reception' });
   const [inviteMsg, setInviteMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -120,7 +171,9 @@ export default function ClinicOSPro() {
     id: d.id,
     name: d.name,
     specialty: d.specialty,
+    qualification: d.qualification ?? '',
     regNo: d.reg_no ?? '',
+    council: d.council ?? '',
     fee: d.fee,
     color: d.color ?? 'bg-blue-600',
     active: d.active !== false,
@@ -543,9 +596,20 @@ export default function ClinicOSPro() {
               <p className="text-sm text-slate-600">{clinic.address} · {clinic.phone}</p>
             </div>
             <div className="text-right">
-              <p className="font-bold">{doctors.find(d => d.id === selectedVisit.doctorId)?.name}</p>
+              <p className="font-bold">
+                {doctors.find(d => d.id === selectedVisit.doctorId)?.name}
+                {doctors.find(d => d.id === selectedVisit.doctorId)?.qualification
+                  ? `, ${doctors.find(d => d.id === selectedVisit.doctorId)?.qualification}`
+                  : ''}
+              </p>
               <p className="text-xs text-slate-600">
-                {doctors.find(d => d.id === selectedVisit.doctorId)?.specialty} · Reg: {doctors.find(d => d.id === selectedVisit.doctorId)?.regNo}
+                {doctors.find(d => d.id === selectedVisit.doctorId)?.specialty}
+              </p>
+              <p className="text-xs text-slate-600">
+                Reg. No. {doctors.find(d => d.id === selectedVisit.doctorId)?.regNo || '—'}
+                {doctors.find(d => d.id === selectedVisit.doctorId)?.council
+                  ? ` · ${doctors.find(d => d.id === selectedVisit.doctorId)?.council}`
+                  : ''}
               </p>
             </div>
           </div>
@@ -1347,30 +1411,55 @@ export default function ClinicOSPro() {
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                 <h3 className="font-bold text-slate-900">Active Clinic Doctors</h3>
                 {doctors.map(d => (
-                  <div key={d.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center">
-                    <div>
-                      <div className="font-bold text-sm">{d.name}</div>
-                      <div className="text-xs text-slate-500">{d.specialty} · Reg: {d.regNo}</div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-bold text-emerald-700 text-sm">₹{d.fee}</span>
-                      <button
-                        onClick={async () => {
-                          if (!store) return;
-                          if (!window.confirm(`${d.name} ko hata dein?`)) return;
-                          const { error } = await store.removeDoctor(d.id);
-                          if (error) {
-                            notify(
-                              'This doctor has past patients, so they cannot be deleted. Transfer those patients first.'
-                            );
-                            return;
-                          }
-                          await data.refresh();
-                        }}
-                        className="text-xs text-rose-600 hover:underline"
-                      >
-                        Remove
-                      </button>
+                  <div key={d.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between items-start gap-3">
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm">
+                          {d.name}
+                          {d.qualification && (
+                            <span className="font-normal text-slate-500"> , {d.qualification}</span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">{d.specialty}</div>
+                        <div className="text-xs text-slate-500 mt-1">
+                          {d.regNo ? (
+                            <>
+                              Reg. No. {d.regNo}
+                              {d.council && <span className="text-slate-400"> — {d.council}</span>}
+                            </>
+                          ) : (
+                            <span className="text-rose-500">
+                              Registration number missing — prescriptions cannot be legally dispensed
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="font-bold text-emerald-700 text-sm">₹{d.fee}</span>
+                        <button
+                          onClick={() => setEditingDoc(d)}
+                          className="text-xs text-slate-600 hover:underline"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={async () => {
+                            if (!store) return;
+                            if (!window.confirm(`Remove ${d.name}?`)) return;
+                            const { error } = await store.removeDoctor(d.id);
+                            if (error) {
+                              notify(
+                                'This doctor has past patients, so they cannot be removed. Transfer those patients first.'
+                              );
+                              return;
+                            }
+                            await data.refresh();
+                          }}
+                          className="text-xs text-rose-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1378,17 +1467,87 @@ export default function ClinicOSPro() {
                   <p className="text-xs text-slate-400">No doctors yet — add one from the right.</p>
                 )}
               </div>
+
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3 h-fit">
                 <h3 className="font-bold text-slate-900">Add New Doctor</h3>
-                <input placeholder="Doctor Name" value={newDoc.name} onChange={e => setNewDoc({ ...newDoc, name: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
-                <input placeholder="Specialty (e.g. ENT)" value={newDoc.specialty} onChange={e => setNewDoc({ ...newDoc, specialty: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                <p className="text-xs text-slate-500 -mt-1">
+                  A prescription is only valid when it carries the doctor&apos;s full name, recognised
+                  degrees, and the registration number with the council that issued it.
+                </p>
+
+                <label className="block text-xs font-medium text-slate-600">Full name</label>
+                <input
+                  placeholder="Dr. Mubeen Ahmad"
+                  value={newDoc.name}
+                  onChange={e => setNewDoc({ ...newDoc, name: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                />
+
+                <label className="block text-xs font-medium text-slate-600">
+                  Qualifications <span className="text-slate-400">(as printed after the name)</span>
+                </label>
+                <input
+                  placeholder="MBBS, MD (General Medicine)"
+                  value={newDoc.qualification}
+                  onChange={e => setNewDoc({ ...newDoc, qualification: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                />
+
+                <label className="block text-xs font-medium text-slate-600">Specialty</label>
+                <input
+                  placeholder="General Medicine"
+                  value={newDoc.specialty}
+                  onChange={e => setNewDoc({ ...newDoc, specialty: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                />
+
                 <div className="grid grid-cols-2 gap-2">
-                  <input placeholder="Reg No." value={newDoc.regNo} onChange={e => setNewDoc({ ...newDoc, regNo: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
-                  <input type="number" placeholder="OPD Fee (₹)" value={newDoc.fee} onChange={e => setNewDoc({ ...newDoc, fee: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">Registration no.</label>
+                    <input
+                      placeholder="8980"
+                      value={newDoc.regNo}
+                      onChange={e => setNewDoc({ ...newDoc, regNo: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">OPD fee (₹)</label>
+                    <input
+                      type="number"
+                      placeholder="300"
+                      value={newDoc.fee}
+                      onChange={e => setNewDoc({ ...newDoc, fee: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
                 </div>
+
+                <label className="block text-xs font-medium text-slate-600">Medical Council</label>
+                <select
+                  value={newDoc.council}
+                  onChange={e => setNewDoc({ ...newDoc, council: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                >
+                  <option value="">Select the council that issued the registration</option>
+                  {COUNCILS.map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+
                 <button
                   onClick={async () => {
-                    if (!newDoc.name || !store || !data.clinicId) return;
+                    if (!store || !data.clinicId) return;
+                    if (!newDoc.name.trim()) {
+                      notify('Enter the doctor\u2019s name.');
+                      return;
+                    }
+                    if (!newDoc.regNo.trim()) {
+                      notify(
+                        'Registration number is required. Without it a pharmacist cannot legally dispense a Schedule H medicine.'
+                      );
+                      return;
+                    }
                     const fee = Number(newDoc.fee);
                     if (!Number.isFinite(fee) || fee < 0) {
                       notify('The OPD fee must be a valid number.');
@@ -1396,8 +1555,10 @@ export default function ClinicOSPro() {
                     }
                     const { error } = await store.addDoctor(data.clinicId, {
                       name: newDoc.name.trim(),
-                      specialty: newDoc.specialty || 'OPD',
-                      regNo: newDoc.regNo || '',
+                      specialty: newDoc.specialty.trim() || 'General OPD',
+                      qualification: newDoc.qualification.trim(),
+                      regNo: newDoc.regNo.trim(),
+                      council: newDoc.council,
                       fee: Math.round(fee),
                       color: 'bg-indigo-600',
                     });
@@ -1405,13 +1566,117 @@ export default function ClinicOSPro() {
                       notify(error);
                       return;
                     }
-                    setNewDoc({ name: '', specialty: '', regNo: '', fee: '300' });
+                    setNewDoc({ name: '', specialty: '', qualification: '', regNo: '', council: '', fee: '300' });
                     await data.refresh();
                   }}
                   className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold"
                 >
                   + Add Doctor
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* EDIT DOCTOR MODAL */}
+          {editingDoc && (
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm grid place-items-center p-4">
+              <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-slate-900">Edit doctor</h3>
+                  <button onClick={() => setEditingDoc(null)} className="text-slate-400 hover:text-slate-700">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <label className="block text-xs font-medium text-slate-600">Full name</label>
+                <input
+                  value={editingDoc.name}
+                  onChange={e => setEditingDoc({ ...editingDoc, name: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                />
+
+                <label className="block text-xs font-medium text-slate-600">Qualifications</label>
+                <input
+                  placeholder="MBBS, MD (General Medicine)"
+                  value={editingDoc.qualification}
+                  onChange={e => setEditingDoc({ ...editingDoc, qualification: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                />
+
+                <label className="block text-xs font-medium text-slate-600">Specialty</label>
+                <input
+                  value={editingDoc.specialty}
+                  onChange={e => setEditingDoc({ ...editingDoc, specialty: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">Registration no.</label>
+                    <input
+                      value={editingDoc.regNo}
+                      onChange={e => setEditingDoc({ ...editingDoc, regNo: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">OPD fee (₹)</label>
+                    <input
+                      type="number"
+                      value={editingDoc.fee}
+                      onChange={e => setEditingDoc({ ...editingDoc, fee: Number(e.target.value) })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                </div>
+
+                <label className="block text-xs font-medium text-slate-600">Medical Council</label>
+                <select
+                  value={editingDoc.council}
+                  onChange={e => setEditingDoc({ ...editingDoc, council: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                >
+                  <option value="">Not set</option>
+                  {COUNCILS.map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    onClick={() => setEditingDoc(null)}
+                    className="flex-1 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (!store) return;
+                      if (!editingDoc.name.trim() || !editingDoc.regNo.trim()) {
+                        notify('Name and registration number are both required.');
+                        return;
+                      }
+                      const { error } = await store.updateDoctor(editingDoc.id, {
+                        name: editingDoc.name.trim(),
+                        specialty: editingDoc.specialty.trim() || 'General OPD',
+                        qualification: editingDoc.qualification.trim(),
+                        reg_no: editingDoc.regNo.trim(),
+                        council: editingDoc.council,
+                        fee: Math.round(editingDoc.fee),
+                      });
+                      if (error) {
+                        notify(error);
+                        return;
+                      }
+                      setEditingDoc(null);
+                      await data.refresh();
+                      setBanner({ tone: 'ok', text: 'Doctor details saved.' });
+                    }}
+                    className="flex-1 py-2.5 rounded-xl text-sm font-semibold bg-slate-900 text-white"
+                  >
+                    Save
+                  </button>
+                </div>
               </div>
             </div>
           )}
