@@ -23,7 +23,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
 
     if (mode === 'forgot') {
       if (!email.trim()) {
-        setError('Pehle apna email daalein, phir "Password bhejein" dabayein.');
+        setError('Enter your email first, then tap "Send reset link".');
         setBusy(false);
         return;
       }
@@ -34,7 +34,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
         return;
       }
       if (sent) {
-        setNotice('Reset link aapke email par bhej diya gaya hai. Inbox (aur spam) check karein.');
+        setNotice('Reset link sent. Check your inbox (and the spam folder).');
         setMode('signin');
       }
       return;
@@ -45,7 +45,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
       if (error) {
         setError(friendly(error));
       } else if (needsConfirm) {
-        setNotice('Account ban gaya. Email confirm karein, phir Sign in karein.');
+        setNotice('Account created. Confirm your email, then sign in.');
         setMode('signin');
       }
       setBusy(false);
@@ -58,7 +58,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
       setError(friendly(error));
       setMode('signup');
       setNotice(
-        'Is email ka account nahi mila — upar "Create account" tab khul gaya hai. Wahi email+password daal ke account banayein (email auto-confirm hai, turant sign in ho jayega).'
+        'No account found for this email — the "Create account" tab is now open. Use the same email and password to sign up; confirmation is automatic, so you can sign in right away.'
       );
     }
     setBusy(false);
@@ -126,7 +126,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
                 autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="kam se kam 6 characters"
+                placeholder="at least 6 characters"
                 className="w-full rounded-xl border border-white/20 bg-white/10 px-3 py-2 pr-16 text-white placeholder:text-slate-400 outline-none focus:border-emerald-300"
               />
               <button
@@ -161,7 +161,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
                 ? 'Sign in'
                 : mode === 'signup'
                   ? 'Create account'
-                  : 'Password reset link bhejein'}
+                  : 'Send reset link'}
           </button>
 
           <button
@@ -173,13 +173,13 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
             }}
             className="w-full text-center text-[11px] font-semibold text-slate-300 underline-offset-2 hover:text-white hover:underline"
           >
-            {mode === 'forgot' ? 'Sign in par wapas jaayein' : 'Password bhool gaye?'}
+            {mode === 'forgot' ? 'Back to sign in' : 'Password bhool gaye?'}
           </button>
 
           <div className="space-y-1 text-center text-[11px] leading-relaxed text-slate-400">
-            <p>Pehli baar? &quot;Create account&quot; tab se account banayein.</p>
+            <p>First time here? Create an account from the &quot;Create account&quot; tab.</p>
             <p className="flex items-center justify-center gap-1">
-              <ShieldCheck className="h-3 w-3" /> Data sirf clinic ke signed-in staff ko dikhta hai
+              <ShieldCheck className="h-3 w-3" /> Data is visible only to this clinic’s signed-in staff
             </p>
           </div>
         </form>
@@ -203,19 +203,19 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
 function friendly(message: string): string {
   const m = message.toLowerCase();
   if (m.includes('invalid login credentials')) {
-    return 'Email ya password galat hai. Agar account abhi nahi banaya, to "Create account" tab se banayein.';
+    return 'Incorrect email or password. If you have not signed up yet, use the "Create account" tab.';
   }
   if (m.includes('email not confirmed')) {
-    return 'Email confirm nahi hua. Confirm link kholein, ya main project me auto-confirm on kar dun.';
+    return 'Email not confirmed. Open the confirmation link, or ask the administrator to enable auto-confirm.';
   }
   if (m.includes('already registered') || m.includes('already been registered')) {
-    return 'Ye email pehle se registered hai — "Sign in" tab se login karein.';
+    return 'This email is already registered — use the "Sign in" tab.';
   }
   if (m.includes('password should be at least')) {
-    return 'Password kam se kam 6 characters ka hona chahiye.';
+    return 'Password must be at least 6 characters.';
   }
   if (m.includes('rate limit') || m.includes('too many')) {
-    return 'Bahut zyada attempts. Thodi der (1-2 min) baad try karein.';
+    return 'Too many attempts. Try again in a minute or two.';
   }
   return message;
 }

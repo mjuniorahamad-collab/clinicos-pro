@@ -46,7 +46,7 @@ export default function Onboarding({
     const rows = await store.listClinics();
     if (rows.length === 0) {
       setError(
-        'Clinic ban gayi, par load nahi ho rahi. "Reload" dabayein — phir bhi na aaye to RLS policy check karni hogi.'
+        'Clinic created, but it is not loading. Tap "Reload" — if it still does not appear, the RLS policy needs checking.'
       );
     }
   }
@@ -60,7 +60,7 @@ export default function Onboarding({
     const rows = await store.listClinics();
     if (rows.length === 0) {
       setError(
-        'Abhi bhi koi clinic nahi mili. Agar aap owner ho to "Create clinic" se nayi banayein; agar staff ho to owner se access maangein.'
+        'No clinic found yet. If you are the owner, create one with "Create clinic"; if you are staff, ask the owner for access.'
       );
     }
   }
@@ -82,7 +82,7 @@ export default function Onboarding({
           <div className="flex items-center gap-2 text-white">
             <Building2 className="w-5 h-5 text-emerald-300" />
             <div>
-              <h1 className="font-bold">Apni clinic set up karein</h1>
+              <h1 className="font-bold">Set up your clinic</h1>
               <p className="text-xs text-slate-300">
                 Aap owner banenge. Baad me reception aur doctors ko access de sakte hain.
               </p>
@@ -102,7 +102,7 @@ export default function Onboarding({
             <input
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              placeholder="Station Road, Civil Lines"
+              placeholder="12 Station Road, Civil Lines"
               className={inputCls}
             />
           </Field>
@@ -130,7 +130,7 @@ export default function Onboarding({
           )}
           {created && !error && (
             <p className="rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-sm text-emerald-100">
-              Clinic ban gayi! Queue khul rahi hai…
+              Clinic created! Opening your queue…
             </p>
           )}
 
