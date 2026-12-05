@@ -129,7 +129,10 @@ drop policy if exists expenses_write_owner on public.expenses;
 create policy expenses_write_owner on public.expenses for all to authenticated using (public.is_clinic_owner(clinic_id)) with check (public.is_clinic_owner(clinic_id));
 
 revoke all on public.clinics, public.doctors, public.visits, public.clinic_members, public.expenses from anon, authenticated;
-grant select on public.clinics to authenticated;
+-- Owner edits the clinic profile (Settings -> Save Clinic Profile) and
+-- createClinic() backfills review_url/owner_email, so UPDATE is required here;
+-- the clinics_update_owner policy keeps it owner-only.
+grant select, update on public.clinics to authenticated;
 grant all on public.doctors, public.visits to authenticated;
 grant select, insert, delete on public.clinic_members to authenticated;
 grant select, insert, update, delete on public.expenses to authenticated;
