@@ -57,6 +57,29 @@ const COUNCILS = [
   'Other / not listed',
 ];
 
+/**
+ * Registration numbers are NOT one national format — each State Medical Council
+ * issues its own, and the shape differs (DMC/R/12345, G-12345, 12345, HN1234…).
+ * The example placeholder therefore follows the selected council instead of
+ * pretending there is a single format.
+ */
+const REG_NO_EXAMPLE: Record<string, string> = {
+  'Andhra Pradesh Medical Council': 'APMC/FMR/123456',
+  'Delhi Medical Council': 'DMC/R/12345',
+  'Gujarat Medical Council': 'G-12345',
+  'Haryana Medical Council': 'HN1234',
+  'Himachal Pradesh Medical Council': '1234/13',
+  'Jharkhand Medical Council': 'JMC/1234',
+  'Maharashtra Medical Council': '2016/03/1234',
+  'Nagaland Medical Council': 'NMC/R-15/01234',
+  'Rajasthan Medical Council': 'RMC-12345',
+  'Sikkim Medical Council': 'SMC/1234',
+  'Telangana State Medical Council': 'TSMC/FMR/12345',
+};
+
+const regNoPlaceholder = (council: string) =>
+  REG_NO_EXAMPLE[council] ?? '12345';
+
 interface Doctor {
   id: string;
   name: string;
@@ -1503,9 +1526,9 @@ export default function ClinicOSPro() {
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600">Registration no.</label>
+                    <label className="block text-xs font-medium text-slate-600">Registration no. <span className="text-slate-400">(optional)</span></label>
                     <input
-                      placeholder="8980"
+                      placeholder={regNoPlaceholder(newDoc.council)}
                       value={newDoc.regNo}
                       onChange={e => setNewDoc({ ...newDoc, regNo: e.target.value })}
                       className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
@@ -1540,12 +1563,6 @@ export default function ClinicOSPro() {
                     if (!store || !data.clinicId) return;
                     if (!newDoc.name.trim()) {
                       notify('Enter the doctor\u2019s name.');
-                      return;
-                    }
-                    if (!newDoc.regNo.trim()) {
-                      notify(
-                        'Registration number is required. Without it a pharmacist cannot legally dispense a Schedule H medicine.'
-                      );
                       return;
                     }
                     const fee = Number(newDoc.fee);
@@ -1612,8 +1629,9 @@ export default function ClinicOSPro() {
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600">Registration no.</label>
+                    <label className="block text-xs font-medium text-slate-600">Registration no. <span className="text-slate-400">(optional)</span></label>
                     <input
+                      placeholder={regNoPlaceholder(editingDoc.council)}
                       value={editingDoc.regNo}
                       onChange={e => setEditingDoc({ ...editingDoc, regNo: e.target.value })}
                       className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
@@ -1652,8 +1670,8 @@ export default function ClinicOSPro() {
                   <button
                     onClick={async () => {
                       if (!store) return;
-                      if (!editingDoc.name.trim() || !editingDoc.regNo.trim()) {
-                        notify('Name and registration number are both required.');
+                      if (!editingDoc.name.trim()) {
+                        notify('Enter the doctor\u2019s name.');
                         return;
                       }
                       const { error } = await store.updateDoctor(editingDoc.id, {
