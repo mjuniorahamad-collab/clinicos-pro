@@ -114,7 +114,7 @@ export default function WelcomePage() {
       <section className="lp-wrap lp-hero">
         <div>
           <span className="lp-badge">
-            <Wifi size={13} /> Live sync · har device par
+            <Wifi size={13} /> Live sync · on every device
           </span>
 
           <h1 className="lp-h1">
@@ -204,7 +204,7 @@ export default function WelcomePage() {
 
             <div className="lp-mock-foot">
               <div className="lp-stat">
-                <div className="lp-stat-label">Aaj ke patients</div>
+                <div className="lp-stat-label">Today&apos;s patients</div>
                 <div className="lp-stat-value">14</div>
               </div>
               <div className="lp-stat">
@@ -266,7 +266,7 @@ export default function WelcomePage() {
       <section className="lp-section" id="security" style={{ paddingTop: 0 }}>
         <div className="lp-wrap lp-split">
           <div>
-            <span className="lp-eyebrow">Data aur safety</span>
+            <span className="lp-eyebrow">Data and safety</span>
             <h2 className="lp-h2">Your data — only yours.</h2>
             <p className="lp-section-lede">
               Every clinic&apos;s data stays separate, enforced inside the database
@@ -278,8 +278,8 @@ export default function WelcomePage() {
               <li>
                 <span className="lp-tick">✓</span>
                 <span>
-                  <strong>Row-level security</strong> — har query par database khud
-                  checks whether you belong to that clinic.
+                  <strong>Row-level security</strong> — every query is checked by the database
+                  itself, so only this clinic&apos;s members can read a row.
                 </span>
               </li>
               <li>
@@ -299,8 +299,8 @@ export default function WelcomePage() {
               <li>
                 <span className="lp-tick">✓</span>
                 <span>
-                  <strong>India me hosted</strong> — Mumbai region, encrypted
-                  connection (HTTPS) par.
+                  <strong>Hosted in India</strong> — Mumbai region, over an encrypted
+                  connection (HTTPS).
                 </span>
               </li>
             </ul>
@@ -365,7 +365,7 @@ export default function WelcomePage() {
               Open the app <ArrowRight size={15} />
             </Link>
             <a
-              href="https://wa.me/?text=ClinicOS%20Pro%20ke%20baare%20me%20jaanna%20hai"
+              href="https://wa.me/?text=ClinicOS%20Pro%20is%20built%20for%20clinics%20in%20India.%20Tell%20us%20about%20your%20clinic%20and%20we%20will%20get%20back%20to%20you."
               className="lp-btn lp-btn-ghost"
               target="_blank"
               rel="noopener noreferrer"
