@@ -31,6 +31,10 @@ create table if not exists public.doctors (
   qualification text not null default '',
   reg_no text default '',
   council text not null default '',
+  -- Contact details, and the login account once an invite is accepted.
+  email text not null default '',
+  phone text not null default '',
+  member_user_id uuid references auth.users(id) on delete set null,
   fee integer not null default 300,
   color text default 'bg-blue-600',
   active boolean default true,

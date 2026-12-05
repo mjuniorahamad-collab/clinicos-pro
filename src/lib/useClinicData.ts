@@ -57,7 +57,14 @@ export function useClinicData(): ClinicData {
   /* ------------------------------------------------------------- clinics */
   const loadClinics = useCallback(async () => {
     if (!store) return [];
-    const rows = await store.listClinics();
+    let rows = await store.listClinics();
+    // A doctor who has just accepted an invite has no membership yet. The
+    // doctor record that carries their email is the invitation, so claim it
+    // before deciding that they have no clinic.
+    if (rows.length === 0) {
+      const { claimed } = await store.claimDoctorMembership();
+      if (claimed) rows = await store.listClinics();
+    }
     setClinics(rows);
     setClinicId((current) => {
       if (current && rows.some((r) => r.id === current)) return current;
