@@ -149,6 +149,12 @@ export type ClinicStore = {
   ): Promise<{ error?: string; needsConfirm?: boolean; signedIn?: boolean }>;
   signOut(): Promise<void>;
   resetPassword(email: string): Promise<{ error?: string; sent?: boolean }>;
+  /** Redeem the six-digit code from an auth email. */
+  verifyEmailCode(
+    email: string,
+    token: string,
+    type: 'email' | 'recovery' | 'signup'
+  ): Promise<{ error?: string }>;
   /** Email the address a sign-in link so the invitee can set their own password. */
   inviteDoctor(email: string): Promise<{ error?: string }>;
   updatePassword(password: string): Promise<{ error?: string }>;
@@ -317,6 +323,34 @@ export function createClinicStore(): ClinicStore | null {
         options: { shouldCreateUser: true, emailRedirectTo: authRedirectUrl() },
       });
       return error ? { error: friendlyDbError(error.message) } : {};
+    },
+
+    /**
+     * Sign in with the six-digit code from an auth email.
+     *
+     * The code exists because a link can be spent before the user sees it: mail
+     * gateways such as Outlook Safe Links fetch every URL in an inbound message,
+     * and fetching a Supabase link redeems it. A scanner can open a URL; it
+     * cannot type a code.
+     *
+     * `type` must match the template that sent it — recovery for a password
+     * reset, email for a sign-in link or signup confirmation.
+     */
+    async verifyEmailCode(email, token, type) {
+      const attempt = (t: 'email' | 'recovery' | 'signup') =>
+        db.auth.verifyOtp({ email: email.trim(), token: token.trim(), type: t });
+
+      const first = await attempt(type);
+      if (!first.error) return {};
+
+      // A password-reset code is a 'recovery' token and an invite is 'email'.
+      // The user does not know which email they are holding, so try the other
+      // type before reporting failure.
+      const fallback: 'email' | 'recovery' = type === 'recovery' ? 'email' : 'recovery';
+      const second = await attempt(fallback);
+      if (!second.error) return {};
+
+      return { error: friendlyDbError(first.error.message) };
     },
 
     async resetPassword(email) {
