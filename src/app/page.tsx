@@ -1604,7 +1604,9 @@ export default function ClinicOSPro() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium text-slate-600">Email</label>
+                    <label className="block text-xs font-medium text-slate-600">
+                      Email <span className="text-slate-400">(sends them a sign-in link)</span>
+                    </label>
                     <input
                       type="email"
                       placeholder="doctor@example.com"
@@ -1664,16 +1666,41 @@ export default function ClinicOSPro() {
                       notify(error);
                       return;
                     }
+                    // An address on a doctor record IS the invitation, so send it
+                    // straight away instead of making the owner remember a second
+                    // click. A failure here is reported but does not undo the
+                    // doctor: the row exists and "Give login access" retries it.
+                    const invitedEmail = newDoc.email.trim();
+                    let inviteFailed = '';
+                    if (invitedEmail) {
+                      const invite = await store.inviteDoctor(invitedEmail);
+                      if (invite.error) inviteFailed = invite.error;
+                    }
                     setNewDoc({
                       name: '', specialty: '', qualification: '', regNo: '', council: '',
                       email: '', phone: '', fee: '300',
                     });
                     await data.refresh();
+                    if (inviteFailed) {
+                      setBanner({
+                        tone: 'error',
+                        text: `Doctor added, but the invitation to ${invitedEmail} failed: ${inviteFailed}. Use "Give login access" to retry.`,
+                      });
+                    } else if (invitedEmail) {
+                      setBanner({
+                        tone: 'ok',
+                        text: `Doctor added. A sign-in invitation is on its way to ${invitedEmail}.`,
+                      });
+                    }
                   }}
                   className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold"
                 >
                   + Add Doctor
                 </button>
+                <p className="text-[11px] text-slate-400 leading-snug">
+                  Leave the email blank if you only want to add them to the roster. They can be
+                  given a login later from the doctor&apos;s card.
+                </p>
               </div>
             </div>
           )}
