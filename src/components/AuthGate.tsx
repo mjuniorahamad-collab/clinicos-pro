@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Activity, ShieldCheck, Stethoscope, Users } from 'lucide-react';
 import type { ClinicStore } from '@/lib/clinic-store';
 
-type Mode = 'signin' | 'signup' | 'forgot';
+type Mode = 'signin' | 'signup' | 'forgot' | 'code';
 
 export default function AuthGate({ store }: { store: ClinicStore }) {
   const [mode, setMode] = useState<Mode>('signin');
@@ -14,12 +14,31 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Six-digit code from an auth email, and what kind of email sent it. */
+  const [code, setCode] = useState('');
+  const [codeType] = useState<'email' | 'recovery'>('email');
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     setNotice(null);
+
+    if (mode === 'code') {
+      if (!email.trim() || !code.trim()) {
+        setError('Enter your email and the six-digit code from the email.');
+        setBusy(false);
+        return;
+      }
+      const { error: codeError } = await store.verifyEmailCode(email, code, codeType);
+      setBusy(false);
+      if (codeError) {
+        setError(friendly(codeError));
+        return;
+      }
+      // On success the auth listener takes over and swaps in the app.
+      return;
+    }
 
     if (mode === 'forgot') {
       if (!email.trim()) {
@@ -84,7 +103,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
           onSubmit={submit}
           className="space-y-4 rounded-2xl border border-white/15 bg-white/10 p-5 shadow-2xl backdrop-blur-xl"
         >
-          <div className={`flex rounded-xl bg-black/25 p-1 text-sm ${mode === 'forgot' ? 'hidden' : ''}`}>
+          <div className={`flex rounded-xl bg-black/25 p-1 text-sm ${mode === 'forgot' || mode === 'code' ? 'hidden' : ''}`}>
             {(['signin', 'signup'] as const).map((m) => (
               <button
                 key={m}
@@ -116,7 +135,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
             />
           </label>
 
-          <label className={`block text-sm text-slate-200 ${mode === 'forgot' ? 'hidden' : ''}`}>
+          <label className={`block text-sm text-slate-200 ${mode === 'forgot' || mode === 'code' ? 'hidden' : ''}`}>
             <span className="mb-1 block font-medium">Password</span>
             <div className="relative">
               <input
@@ -138,6 +157,28 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
               </button>
             </div>
           </label>
+
+          {mode === 'code' && (
+            <>
+              <label className="block text-sm text-slate-200">
+                <span className="mb-1 block font-medium">Six-digit code</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={10}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full rounded-xl border border-white/20 bg-white/10 px-3 py-2 tracking-[0.3em] text-white placeholder:tracking-normal placeholder:text-slate-400 outline-none focus:border-emerald-300"
+                />
+              </label>
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                The code is in the same email as the link. Typing it works even when the link
+                says it has expired, because your email provider may open links before you do.
+              </p>
+            </>
+          )}
 
           {error && (
             <p className="rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-sm text-rose-100">
@@ -161,25 +202,42 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
                 ? 'Sign in'
                 : mode === 'signup'
                   ? 'Create account'
-                  : 'Send reset link'}
+                  : mode === 'code'
+                    ? 'Continue'
+                    : 'Send reset link'}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setMode(mode === 'forgot' ? 'signin' : 'forgot');
-              setError(null);
-              setNotice(null);
-            }}
-            className="w-full text-center text-[11px] font-semibold text-slate-300 underline-offset-2 hover:text-white hover:underline"
-          >
-            {mode === 'forgot' ? 'Back to sign in' : 'Password bhool gaye?'}
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode(mode === 'forgot' || mode === 'code' ? 'signin' : 'forgot');
+                setError(null);
+                setNotice(null);
+              }}
+              className="text-[11px] font-semibold text-slate-300 underline-offset-2 hover:text-white hover:underline"
+            >
+              {mode === 'forgot' || mode === 'code' ? 'Back to sign in' : 'Forgot password?'}
+            </button>
+            {mode !== 'code' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('code');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="text-[11px] font-semibold text-slate-300 underline-offset-2 hover:text-white hover:underline"
+              >
+                Have a code from an email?
+              </button>
+            )}
+          </div>
 
           <div className="space-y-1 text-center text-[11px] leading-relaxed text-slate-400">
             <p>First time here? Create an account from the &quot;Create account&quot; tab.</p>
             <p className="flex items-center justify-center gap-1">
-              <ShieldCheck className="h-3 w-3" /> Data is visible only to this clinic’s signed-in staff
+              <ShieldCheck className="h-3 w-3" /> Data is visible only to this clinic&apos;s signed-in staff
             </p>
           </div>
         </form>
@@ -187,7 +245,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
         <div className="mt-4 grid grid-cols-2 gap-2 text-[11px] text-slate-300">
           <div className="flex items-start gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-2">
             <Stethoscope className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-            Reception token = doctor ke room me wahi queue
+            One reception token = the same queue in the doctor&apos;s room
           </div>
           <div className="flex items-start gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-2">
             <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />

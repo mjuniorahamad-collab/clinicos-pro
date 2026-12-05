@@ -89,6 +89,12 @@ export default function LinkProblem({
             : 'The link was rejected. Sign-in links work only one time and expire after an hour.'}
         </p>
 
+        <div className="mt-4 rounded-xl border border-white/20 bg-white/5 p-3 text-sm leading-relaxed text-slate-200">
+          <strong className="text-white">The email also contains a six-digit code.</strong> Type
+          it on the sign-in screen instead of clicking the link — that works even after the link
+          has been spent.
+        </div>
+
         {sent ? (
           <div className="mt-4 rounded-xl border border-emerald-400/30 bg-emerald-400/10 p-3 text-sm text-emerald-100">
             A new link is on its way to <strong>{email}</strong>. Open it as soon as it arrives,
