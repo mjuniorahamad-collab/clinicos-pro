@@ -24,6 +24,11 @@ export type DoctorRow = {
   reg_no: string | null;
   /** State Medical Council the registration belongs to. */
   council: string;
+  /** Contact email; also where a login invite is sent. */
+  email: string;
+  phone: string;
+  /** The auth account for this doctor, once an invite has been accepted. */
+  member_user_id: string | null;
   fee: number;
   color: string | null;
   active: boolean | null;
@@ -95,7 +100,8 @@ export function todayISO(): string {
 const VISIT_COLUMNS =
   'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,notes,rx,labs,history,follow_up,visit_date,created_at,updated_at';
 
-const DOCTOR_COLUMNS = 'id,clinic_id,name,specialty,reg_no,fee,color,active,created_at,updated_at';
+const DOCTOR_COLUMNS =
+  'id,clinic_id,name,specialty,qualification,council,reg_no,email,phone,member_user_id,fee,color,active,created_at,updated_at';
 
 /**
  * PostgREST's schema cache can briefly go stale (PGRST002). It is transient and
@@ -108,6 +114,18 @@ export function isSchemaCacheError(message: string): boolean {
     m.includes('pgrst002') ||
     m.includes('could not query the database for the schema cache')
   );
+}
+
+/**
+ * Where Supabase should send the user after they click an emailed link.
+ *
+ * Without this Supabase falls back to its Site URL, which is how invite links
+ * end up pointing at localhost. Origin is only readable in the browser; on the
+ * server it is empty and we let Supabase use its configured Site URL.
+ */
+function authRedirectUrl(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return window.location.origin;
 }
 
 export function friendlyDbError(message: string): string {
@@ -131,6 +149,8 @@ export type ClinicStore = {
   ): Promise<{ error?: string; needsConfirm?: boolean; signedIn?: boolean }>;
   signOut(): Promise<void>;
   resetPassword(email: string): Promise<{ error?: string; sent?: boolean }>;
+  /** Email the address a sign-in link so the invitee can set their own password. */
+  inviteDoctor(email: string): Promise<{ error?: string }>;
   updatePassword(password: string): Promise<{ error?: string }>;
   onPasswordRecovery(cb: () => void): () => void;
   onAuthChange(cb: (session: Session | null) => void): () => void;
@@ -154,6 +174,8 @@ export type ClinicStore = {
       qualification: string;
       regNo: string;
       council: string;
+      email: string;
+      phone: string;
       fee: number;
       color?: string;
     }
@@ -195,6 +217,14 @@ export type ClinicStore = {
     clinicId: string
   ): Promise<{ rows: ClinicMemberRow[]; error?: string }>;
   addMember(clinicId: string, email: string, role: string): Promise<{ error?: string }>;
+  /** Owner-only: resolve an email to an existing account, or null if none. */
+  lookupUserId(email: string): Promise<{ userId?: string | null; error?: string }>;
+  /**
+   * If a doctor record carries the signed-in account's email, take membership of
+   * that clinic. Without this a doctor signing up lands on "create your clinic"
+   * and accidentally starts a second, empty clinic.
+   */
+  claimDoctorMembership(): Promise<{ claimed: boolean }>;
   leaveClinic(clinicId: string, userId: string): Promise<{ error?: string }>;
   removeMember(clinicId: string, userId: string): Promise<{ error?: string }>;
 
@@ -239,7 +269,11 @@ export function createClinicStore(): ClinicStore | null {
     },
 
     async signUp(email, password) {
-      const { data, error } = await db.auth.signUp({ email: email.trim(), password });
+      const { data, error } = await db.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { emailRedirectTo: authRedirectUrl() },
+      });
       if (error) return { error: error.message };
 
       // Supabase obfuscates existing emails: it returns a user object with an
@@ -269,6 +303,20 @@ export function createClinicStore(): ClinicStore | null {
         if (event === 'PASSWORD_RECOVERY') cb();
       });
       return () => data.subscription.unsubscribe();
+    },
+
+    /** Ask the owner for a sign-in link.
+
+     * The owner adds a doctor's address here and the doctor receives a link that
+     * signs them in and lets them set a password. No password is ever chosen on
+     * the doctor's behalf — that would let the owner (or us) know it.
+     */
+    async inviteDoctor(email) {
+      const { error } = await db.auth.signInWithOtp({
+        email: email.trim(),
+        options: { shouldCreateUser: true, emailRedirectTo: authRedirectUrl() },
+      });
+      return error ? { error: friendlyDbError(error.message) } : {};
     },
 
     async resetPassword(email) {
@@ -376,6 +424,8 @@ export function createClinicStore(): ClinicStore | null {
         qualification: input.qualification ?? '',
         reg_no: input.regNo,
         council: input.council ?? '',
+        email: input.email ?? '',
+        phone: input.phone ?? '',
         fee: input.fee,
         color: input.color ?? 'bg-indigo-600',
         active: true,
@@ -462,6 +512,22 @@ export function createClinicStore(): ClinicStore | null {
         p_role: role,
       });
       return error ? { error: friendlyDbError(error.message) } : {};
+    },
+
+    async claimDoctorMembership() {
+      const { data, error } = await db.rpc('claim_doctor_membership');
+      if (error) return { claimed: false };
+      const rows = asArray<{ claimed_clinic_id: string | null }>(data);
+      return { claimed: rows.some(r => Boolean(r.claimed_clinic_id)) };
+    },
+
+    async lookupUserId(email) {
+      const { data, error } = await db.rpc('lookup_user_id_by_email', { p_email: email });
+      if (error) {
+        // Not a failure: it just means the address has no account yet.
+        return { userId: null };
+      }
+      return { userId: (data as string | null) ?? null };
     },
 
     async leaveClinic(clinicId, userId) {

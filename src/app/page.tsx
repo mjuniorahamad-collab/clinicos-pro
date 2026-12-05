@@ -89,6 +89,10 @@ interface Doctor {
   regNo: string;
   /** State Medical Council the registration belongs to. */
   council: string;
+  email: string;
+  phone: string;
+  /** Set once the doctor has accepted a login invite. */
+  memberUserId: string | null;
   fee: number;
   color: string;
   active: boolean;
@@ -163,7 +167,8 @@ export default function ClinicOSPro() {
   // True while the owner has unsaved edits in Clinic Settings.
   const clinicDirtyRef = React.useRef(false);
 
-  const [role, setRole] = useState<string>('owner');
+  /** Manual desk choice. Null means "figure it out", see `role` below. */
+  const [roleOverride, setRoleOverride] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [darkMode, setDarkMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -180,11 +185,14 @@ export default function ClinicOSPro() {
   const [rxInput, setRxInput] = useState({ medicine: '', dosage: '1-0-1', days: '5 days' });
   const [newExpense, setNewExpense] = useState({ title: '', amount: '', category: 'Clinic' });
   const [newDoc, setNewDoc] = useState({
-    name: '', specialty: '', qualification: '', regNo: '', council: '', fee: '300',
+    name: '', specialty: '', qualification: '', regNo: '', council: '',
+    email: '', phone: '', fee: '300',
   });
   // Inline editor for an existing doctor. Printing a prescription with a wrong
   // registration number is a compliance problem, so this must be correctable.
   const [editingDoc, setEditingDoc] = useState<Doctor | null>(null);
+  /** Doctor row whose invite email is being sent, for the inline spinner. */
+  const [invitingId, setInvitingId] = useState<string | null>(null);
   const [invite, setInvite] = useState({ email: '', role: 'reception' });
   const [inviteMsg, setInviteMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -197,6 +205,9 @@ export default function ClinicOSPro() {
     qualification: d.qualification ?? '',
     regNo: d.reg_no ?? '',
     council: d.council ?? '',
+    email: d.email ?? '',
+    phone: d.phone ?? '',
+    memberUserId: d.member_user_id ?? null,
     fee: d.fee,
     color: d.color ?? 'bg-blue-600',
     active: d.active !== false,
@@ -280,6 +291,16 @@ export default function ClinicOSPro() {
   const isOwner = Boolean(
     ownerEmail && (data.clinic?.ownerEmail ?? '').toLowerCase() === ownerEmail
   );
+  /**
+   * A doctor who has signed in should open their own desk, not the front desk.
+   * The doctor record carries the address they were invited on, so that is what
+   * identifies them. Derived rather than stored: no effect, no extra render.
+   */
+  const myDesk = isOwner
+    ? undefined
+    : doctors.find(d => d.email && d.email.toLowerCase() === ownerEmail);
+
+  const role = roleOverride ?? myDesk?.id ?? 'owner';
   const actingRole = role === 'owner' && !isOwner ? 'reception' : role;
 
   /** Surface failures in-place; window.alert was blocking and easy to miss. */
@@ -772,7 +793,7 @@ export default function ClinicOSPro() {
           </label>
           <select
             value={role}
-            onChange={(e) => { setRole(e.target.value); setSelectedVisit(null); }}
+            onChange={(e) => { setRoleOverride(e.target.value); setSelectedVisit(null); }}
             className="w-full bg-slate-800 text-white text-xs font-semibold px-3 py-2 rounded-xl border border-slate-700 focus:outline-none"
           >
             <option value="owner" disabled={!isOwner}>
@@ -1456,6 +1477,41 @@ export default function ClinicOSPro() {
                             </span>
                           )}
                         </div>
+                        {d.email && (
+                          <div className="text-xs text-slate-400 mt-0.5 truncate">{d.email}</div>
+                        )}
+                        <div className="mt-1.5">
+                          {d.memberUserId ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                              <CheckCircle2 className="w-3 h-3" /> Can sign in
+                            </span>
+                          ) : (
+                            <button
+                              onClick={async () => {
+                                if (!store) return;
+                                if (!d.email) {
+                                  notify('Add an email address for this doctor first (Edit).');
+                                  return;
+                                }
+                                setInvitingId(d.id);
+                                const { error } = await store.inviteDoctor(d.email);
+                                setInvitingId(null);
+                                if (error) {
+                                  notify(error);
+                                  return;
+                                }
+                                setBanner({
+                                  tone: 'ok',
+                                  text: `Sign-in link sent to ${d.email}. It expires in an hour.`,
+                                });
+                              }}
+                              disabled={invitingId === d.id}
+                              className="text-[11px] font-medium text-slate-500 hover:text-slate-900 underline disabled:opacity-50"
+                            >
+                              {invitingId === d.id ? 'Sending…' : 'Give login access'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <span className="font-bold text-emerald-700 text-sm">₹{d.fee}</span>
@@ -1546,6 +1602,29 @@ export default function ClinicOSPro() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">Email</label>
+                    <input
+                      type="email"
+                      placeholder="doctor@example.com"
+                      value={newDoc.email}
+                      onChange={e => setNewDoc({ ...newDoc, email: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">Phone</label>
+                    <input
+                      type="tel"
+                      placeholder="98765 43210"
+                      value={newDoc.phone}
+                      onChange={e => setNewDoc({ ...newDoc, phone: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                </div>
+
                 <label className="block text-xs font-medium text-slate-600">Medical Council</label>
                 <select
                   value={newDoc.council}
@@ -1576,6 +1655,8 @@ export default function ClinicOSPro() {
                       qualification: newDoc.qualification.trim(),
                       regNo: newDoc.regNo.trim(),
                       council: newDoc.council,
+                      email: newDoc.email.trim(),
+                      phone: newDoc.phone.trim(),
                       fee: Math.round(fee),
                       color: 'bg-indigo-600',
                     });
@@ -1583,7 +1664,10 @@ export default function ClinicOSPro() {
                       notify(error);
                       return;
                     }
-                    setNewDoc({ name: '', specialty: '', qualification: '', regNo: '', council: '', fee: '300' });
+                    setNewDoc({
+                      name: '', specialty: '', qualification: '', regNo: '', council: '',
+                      email: '', phone: '', fee: '300',
+                    });
                     await data.refresh();
                   }}
                   className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold"
@@ -1648,6 +1732,29 @@ export default function ClinicOSPro() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">Email</label>
+                    <input
+                      type="email"
+                      placeholder="doctor@example.com"
+                      value={editingDoc.email}
+                      onChange={e => setEditingDoc({ ...editingDoc, email: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">Phone</label>
+                    <input
+                      type="tel"
+                      placeholder="98765 43210"
+                      value={editingDoc.phone}
+                      onChange={e => setEditingDoc({ ...editingDoc, phone: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                </div>
+
                 <label className="block text-xs font-medium text-slate-600">Medical Council</label>
                 <select
                   value={editingDoc.council}
@@ -1680,6 +1787,8 @@ export default function ClinicOSPro() {
                         qualification: editingDoc.qualification.trim(),
                         reg_no: editingDoc.regNo.trim(),
                         council: editingDoc.council,
+                        email: editingDoc.email.trim(),
+                        phone: editingDoc.phone.trim(),
                         fee: Math.round(editingDoc.fee),
                       });
                       if (error) {
