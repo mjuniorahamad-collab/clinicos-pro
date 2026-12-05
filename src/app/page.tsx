@@ -14,6 +14,7 @@ import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import PasswordRecovery from '../components/PasswordRecovery';
+import LinkProblem from '../components/LinkProblem';
 
 /**
  * State Medical Councils. A prescription must name the council that issued the
@@ -169,6 +170,16 @@ export default function ClinicOSPro() {
 
   /** Manual desk choice. Null means "figure it out", see `role` below. */
   const [roleOverride, setRoleOverride] = useState<string | null>(null);
+  /** True when the URL says an email link was rejected or already spent. */
+  // Read once at mount: a rejected email link lands as a redirect carrying
+  // #error_code=otp_expired, not as a failed promise.
+  const [linkProblem, setLinkProblem] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const raw = window.location.hash.slice(1) || window.location.search.slice(1);
+    if (!raw) return false;
+    const params = new URLSearchParams(raw);
+    return Boolean(params.get('error') || params.get('error_code'));
+  });
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [darkMode, setDarkMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -608,6 +619,13 @@ export default function ClinicOSPro() {
         }}
       />
     );
+  }
+
+  // A rejected email link comes back as a redirect, not an error. Show that
+  // before anything else so the user is never left staring at a login form that
+  // ignores them.
+  if (linkProblem) {
+    return <LinkProblem store={store} onDismiss={() => setLinkProblem(false)} />;
   }
 
   if (!data.session) return <AuthGate store={store} />;
