@@ -249,7 +249,7 @@ export default function AuthGate({ store }: { store: ClinicStore }) {
           </div>
           <div className="flex items-start gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-2">
             <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-            Owner, reception aur doctors ke alag access
+            Owner, reception and doctors each get their own access
           </div>
         </div>
       </div>

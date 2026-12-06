@@ -84,7 +84,7 @@ export default function Onboarding({
             <div>
               <h1 className="font-bold">Set up your clinic</h1>
               <p className="text-xs text-slate-300">
-                Aap owner banenge. Baad me reception aur doctors ko access de sakte hain.
+                You will be the owner. You can give reception and doctors their own access later.
               </p>
             </div>
           </div>
