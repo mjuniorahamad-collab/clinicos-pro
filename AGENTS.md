@@ -48,3 +48,30 @@ link in the template and the rewritten links do not work.
 
 `LinkProblem.tsx` exists so a spent link is never a dead end — it explains the
 situation and offers a resend.
+
+## Supabase + Brevo: the SMTP 500 that looks like everything else
+
+`POST /auth/v1/recover` returning 500 `Error sending recovery email` with an
+**empty `error` field in the log** and **nothing in Brevo's transactional logs**
+means Brevo rejected the connection before any message existed. Nothing was
+sent, so there is nothing to find in the logs.
+
+The cause was **Brevo → Settings → Security → Authorized IPs**, where
+*Blocking unauthorized IP addresses → SMTP keys* was **Activated**. An AWS IP
+(Supabase's outbound address) sat in *Unauthorized IP addresses*, so every
+auth email failed at connect time.
+
+Fix: **Deactivate for SMTP keys**. Do not authorize individual IPs — Supabase's
+egress addresses rotate, so an allowlist entry is a fix that expires.
+
+Symptoms that mislead, in the order they wasted time here:
+
+| Symptom | Why it is a red herring |
+|---|---|
+| `recovery_sent_at` null, `auth.one_time_tokens` empty | Brevo rejected after Supabase minted the token; look at Brevo, not Postgres |
+| URL Configuration looks wrong | It was correct all along |
+| Template has no `{{ .Token }}` | Real gap, but not this failure |
+| SMTP password/port | Rotating the key changed nothing |
+
+Check the provider's **Security / IP** page before touching templates,
+redirects, or credentials.
