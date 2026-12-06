@@ -354,11 +354,21 @@ export function createClinicStore(): ClinicStore | null {
     },
 
     async resetPassword(email) {
-      const { error } = await db.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo:
-          typeof window !== 'undefined' ? `${window.location.origin}/` : undefined,
-      });
-      return error ? { error: error.message } : { sent: true };
+      const origin = typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
+
+      // A redirect that is missing from Authentication > URL Configuration fails
+      // the whole request: no email, no token, nothing in recovery_sent_at. That
+      // looks identical to "the email never arrived", so retry once without a
+      // redirect rather than leaving the owner with silence.
+      const first = await db.auth.resetPasswordForEmail(email.trim(), { redirectTo: origin });
+      if (!first.error) return { sent: true };
+
+      if (origin && /redirect|url/i.test(first.error.message)) {
+        const retry = await db.auth.resetPasswordForEmail(email.trim());
+        if (!retry.error) return { sent: true };
+        return { error: friendlyDbError(retry.error.message) };
+      }
+      return { error: friendlyDbError(first.error.message) };
     },
 
     onAuthChange(cb) {
