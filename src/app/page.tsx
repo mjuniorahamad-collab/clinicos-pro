@@ -4,9 +4,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   LayoutDashboard, Users, Stethoscope, IndianRupee, Plus, ArrowRightLeft,
   CheckCircle2, PauseCircle, FileText, TrendingUp,
-  Search, UserCheck, Settings, Printer, MessageCircle, Download, Activity,
+  Search, UserCheck, Settings, Printer, MessageCircle, Download,
   X, Menu, Receipt, UserPlus, Building2, ShieldCheck, Sun, Moon, Bell,
-  LogOut, Wifi, WifiOff, Loader2
+  LogOut, Wifi, WifiOff, Loader2, AlertTriangle
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useClinicData } from '../lib/useClinicData';
@@ -125,9 +125,16 @@ interface Visit {
   weight: string;
   spo2: string;
   notes: string;
+  /** Subjective: why they came in. */
+  complaint: string;
+  /** Assessment: working diagnosis. */
+  diagnosis: string;
+  /** Known drug allergies, or NKDA. Empty means "not asked yet". */
+  allergies: string;
   rx: RxItem[];
   labs: string[];
   followUp: string;
+  followUpDate: string;
   date: string;
   history: { date: string; doctor: string; note: string }[];
 }
@@ -247,9 +254,13 @@ export default function ClinicOSPro() {
     weight: v.weight ?? '',
     spo2: v.spo2 ?? '',
     notes: v.notes ?? '',
+    complaint: v.chief_complaint ?? '',
+    diagnosis: v.diagnosis ?? '',
+    allergies: v.allergies ?? '',
     rx: rxFromRow(v.rx),
     labs: labsFromRow(v.labs),
     followUp: v.follow_up ?? '',
+    followUpDate: v.follow_up_date ?? '',
     date: v.visit_date ?? 'Today',
     history: historyFromRow(v.history),
   });
@@ -436,9 +447,13 @@ export default function ClinicOSPro() {
     if (updates.weight !== undefined) patch.weight = updates.weight;
     if (updates.spo2 !== undefined) patch.spo2 = updates.spo2;
     if (updates.notes !== undefined) patch.notes = updates.notes;
+    if (updates.complaint !== undefined) patch.chief_complaint = updates.complaint;
+    if (updates.diagnosis !== undefined) patch.diagnosis = updates.diagnosis;
+    if (updates.allergies !== undefined) patch.allergies = updates.allergies;
     if (updates.rx !== undefined) patch.rx = updates.rx;
     if (updates.labs !== undefined) patch.labs = updates.labs;
     if (updates.followUp !== undefined) patch.follow_up = updates.followUp;
+    if (updates.followUpDate !== undefined) patch.follow_up_date = updates.followUpDate || null;
     if (updates.history !== undefined) patch.history = updates.history;
     if (Object.keys(patch).length) void store.updateVisit(id, patch).then(r => notify(r.error));
   };
@@ -700,6 +715,20 @@ export default function ClinicOSPro() {
             <span><strong>Token:</strong> #{selectedVisit.token}</span>
             <span><strong>Date:</strong> {new Date().toLocaleDateString('en-IN')}</span>
           </div>
+          {(selectedVisit.complaint || selectedVisit.diagnosis || selectedVisit.allergies) && (
+            <div className="text-sm mb-4 space-y-1 border-b pb-3">
+              {selectedVisit.complaint && (
+                <p><strong>Complaint:</strong> {selectedVisit.complaint}</p>
+              )}
+              {selectedVisit.diagnosis && (
+                <p><strong>Diagnosis:</strong> {selectedVisit.diagnosis}</p>
+              )}
+              {selectedVisit.allergies && (
+                <p><strong>Allergies:</strong> {selectedVisit.allergies}</p>
+              )}
+            </div>
+          )}
+
           {(selectedVisit.bp || selectedVisit.temp || selectedVisit.weight || selectedVisit.spo2) && (
             <div className="text-xs mb-6 flex gap-6 border-b pb-3">
               {selectedVisit.bp && <span><strong>BP:</strong> {selectedVisit.bp}</span>}
@@ -1095,191 +1124,369 @@ export default function ClinicOSPro() {
                 </div>
               )}
 
-              <div className="grid lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="divide-y divide-slate-100">
+              {/* The queue list and the consultation share the width only when a
+                  patient is open. A doctor working through a consultation needs
+                  the room far more than a list they have already read. */}
+              <div className={`grid gap-6 ${selectedVisit ? 'lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]' : ''}`}>
+                <div
+                  className={`bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden ${
+                    selectedVisit ? 'h-fit' : ''
+                  }`}
+                >
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                    <h3 className="font-bold text-slate-900 text-sm">Today&apos;s queue</h3>
+                    <span className="text-xs text-slate-400">{filteredVisits.length}</span>
+                  </div>
+                  <div className={`divide-y divide-slate-100 ${selectedVisit ? 'max-h-[60vh] overflow-y-auto' : ''}`}>
                     {filteredVisits.map(v => {
                       const doc = doctors.find(d => d.id === v.doctorId);
                       return (
                         <div
                           key={v.id}
                           onClick={() => setSelectedVisit(v)}
-                          className={`p-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50 transition ${
+                          className={`p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50 transition ${
                             selectedVisit?.id === v.id ? 'bg-blue-50/60' : ''
                           }`}
                         >
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-slate-100 font-bold text-slate-700 flex items-center justify-center text-sm">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 shrink-0 rounded-lg bg-slate-100 font-bold text-slate-700 flex items-center justify-center text-xs">
                               #{v.token}
                             </div>
-                            <div>
-                              <div className="font-semibold text-slate-900">{v.name} <span className="text-xs font-normal text-slate-400">({v.age}y/{v.gender})</span></div>
-                              <div className="text-xs text-slate-500">{v.phone} · {doc?.name}</div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 text-sm truncate">
+                                {v.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {v.age}y/{v.gender}
+                                {actingRole === 'owner' && doc ? ` · ${doc.name}` : ''}
+                              </div>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                              v.status === 'in_consultation' ? 'bg-blue-100 text-blue-700' :
-                              v.status === 'waiting' ? 'bg-amber-100 text-amber-700' :
-                              v.status === 'hold' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-700'
-                            }`}>
-                              {v.status === 'in_consultation' ? 'Inside' : v.status === 'waiting' ? 'Waiting' : v.status === 'hold' ? 'Hold' : 'Done'}
-                            </span>
-                            <span className={`px-2 py-1 rounded-lg text-xs font-semibold ${v.paid ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
-                              {v.paid ? `₹${v.fee}` : 'Unpaid'}
-                            </span>
-                          </div>
+                          <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            v.status === 'in_consultation' ? 'bg-blue-100 text-blue-700' :
+                            v.status === 'waiting' ? 'bg-amber-100 text-amber-700' :
+                            v.status === 'hold' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-700'
+                          }`}>
+                            {v.status === 'in_consultation' ? 'Inside' : v.status === 'waiting' ? 'Waiting' : v.status === 'hold' ? 'Hold' : 'Done'}
+                          </span>
                         </div>
                       );
                     })}
+                    {filteredVisits.length === 0 && (
+                      <p className="px-4 py-8 text-center text-xs text-slate-400">
+                        No patients in the queue yet.
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 h-fit">
-                  {!selectedVisit ? (
-                    <div className="text-center py-12 text-slate-400 text-sm">
+                {!selectedVisit && (
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm grid place-items-center py-20 text-slate-400 text-sm">
+                    <div className="text-center">
                       <FileText className="w-8 h-8 mx-auto mb-2 opacity-40" />
-                      Select a patient to view vitals, Rx notes, print, or transfer.
+                      Select a patient from the queue to start the consultation.
                     </div>
-                  ) : (
-                    <div className="space-y-4">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <span className="text-xs font-bold text-blue-600">TOKEN #{selectedVisit.token}</span>
-                          <h3 className="text-lg font-bold">{selectedVisit.name}</h3>
-                          <p className="text-xs text-slate-500">{selectedVisit.phone} · {selectedVisit.age}y/{selectedVisit.gender}</p>
+                  </div>
+                )}
+
+                {selectedVisit && (() => {
+                  const visitDoc = doctors.find(d => d.id === selectedVisit.doctorId);
+                  const allergyKnown = selectedVisit.allergies.trim().length > 0;
+                  const nkda = /^nkda|no known/i.test(selectedVisit.allergies.trim());
+                  return (
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                      {/* ---- Patient banner: always visible, never squeezed ---- */}
+                      <div className="border-b border-slate-200 bg-slate-50 px-5 py-4">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="flex items-center gap-4 min-w-0">
+                            <div className="w-16 h-16 shrink-0 rounded-2xl bg-slate-900 text-white flex flex-col items-center justify-center leading-none">
+                              <span className="text-[9px] font-semibold tracking-wider text-slate-400">TOKEN</span>
+                              <span className="text-2xl font-bold mt-0.5">{selectedVisit.token}</span>
+                            </div>
+                            <div className="min-w-0">
+                              <h2 className="text-xl font-bold text-slate-900 truncate">{selectedVisit.name}</h2>
+                              <p className="text-sm text-slate-500 mt-0.5">
+                                {selectedVisit.age}y · {selectedVisit.gender === 'M' ? 'Male' : selectedVisit.gender === 'F' ? 'Female' : 'Other'}
+                                {selectedVisit.phone ? ` · ${selectedVisit.phone}` : ''}
+                              </p>
+                              {visitDoc && (
+                                <p className="text-xs text-slate-400 mt-1">
+                                  {visitDoc.name}{visitDoc.qualification ? `, ${visitDoc.qualification}` : ''}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              onClick={() => updateVisit(selectedVisit.id, { paid: !selectedVisit.paid, paymentMode: !selectedVisit.paid ? 'Cash' : 'Pending' })}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${selectedVisit.paid ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}
+                            >
+                              {selectedVisit.paid ? `Paid ₹${selectedVisit.fee}` : `Unpaid · ₹${selectedVisit.fee}`}
+                            </button>
+                            <button
+                              onClick={() => setSelectedVisit(null)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200"
+                              aria-label="Close consultation"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          onClick={() => updateVisit(selectedVisit.id, { paid: !selectedVisit.paid, paymentMode: !selectedVisit.paid ? 'Cash' : 'Pending' })}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${selectedVisit.paid ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}
-                        >
-                          {selectedVisit.paid ? `Paid ₹${selectedVisit.fee}` : 'Mark Paid'}
-                        </button>
-                      </div>
 
-                      <div className="grid grid-cols-3 gap-2">
-                        <button onClick={() => updateVisit(selectedVisit.id, { status: 'in_consultation' })} className="py-2 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold">Call Inside</button>
-                        <button onClick={() => updateVisit(selectedVisit.id, { status: 'hold' })} className="py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1"><PauseCircle className="w-3.5 h-3.5" /> Hold</button>
-                        <button onClick={() => updateVisit(selectedVisit.id, { status: 'completed' })} className="py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center justify-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Done</button>
-                      </div>
-
-                      <div>
-                        <label className="text-xs font-semibold text-slate-600 flex items-center gap-1 mb-1"><Activity className="w-3.5 h-3.5 text-rose-500" /> Vitals</label>
-                        <div className="grid grid-cols-4 gap-2">
-                          <input placeholder="BP" value={vitalsDraft.bp} onChange={e => setVitalsDraft({ ...vitalsDraft, bp: e.target.value })} onBlur={commitVitals} className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg" />
-                          <input placeholder="Temp" value={vitalsDraft.temp} onChange={e => setVitalsDraft({ ...vitalsDraft, temp: e.target.value })} onBlur={commitVitals} className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg" />
-                          <input placeholder="Wt" value={vitalsDraft.weight} onChange={e => setVitalsDraft({ ...vitalsDraft, weight: e.target.value })} onBlur={commitVitals} className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg" />
-                          <input placeholder="SpO2" value={vitalsDraft.spo2} onChange={e => setVitalsDraft({ ...vitalsDraft, spo2: e.target.value })} onBlur={commitVitals} className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg" />
+                        {/* Allergy state is a safety signal, so it is stated in words,
+                            not implied by an empty box. */}
+                        <div className={`mt-3 flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold ${
+                          !allergyKnown
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                            : nkda
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-rose-50 text-rose-800 border border-rose-200'
+                        }`}>
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          {!allergyKnown
+                            ? 'Allergies not recorded yet — ask the patient before prescribing.'
+                            : nkda
+                              ? `Allergies: ${selectedVisit.allergies}`
+                              : `Allergy: ${selectedVisit.allergies} — check before prescribing.`}
                         </div>
                       </div>
 
-                      {/* Structured Rx Builder */}
-                      <div className="pt-2 border-t border-slate-200">
-                        <label className="text-xs font-semibold text-slate-600 block mb-1.5">Rx (Medicines)</label>
-                        {selectedVisit.rx.length > 0 && (
-                          <div className="space-y-1.5 mb-2">
-                            {selectedVisit.rx.map((item, idx) => (
-                              <div key={idx} className="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg text-xs border border-slate-200">
-                                <span><strong>{item.medicine}</strong> · {item.dosage} · {item.days}</span>
-                                <button
-                                  onClick={() => updateVisit(selectedVisit.id, { rx: selectedVisit.rx.filter((_, i) => i !== idx) })}
-                                  className="text-slate-400 hover:text-rose-600"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                      <div className="p-5 space-y-5">
+                        {/* ---- Status actions ---- */}
+                        <div className="grid grid-cols-3 gap-2">
+                          <button onClick={() => updateVisit(selectedVisit.id, { status: 'in_consultation' })} className="py-2.5 rounded-xl bg-blue-50 text-blue-700 text-sm font-semibold flex items-center justify-center gap-1.5">
+                            <UserCheck className="w-4 h-4" /> Call In
+                          </button>
+                          <button onClick={() => updateVisit(selectedVisit.id, { status: 'hold' })} className="py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold flex items-center justify-center gap-1.5">
+                            <PauseCircle className="w-4 h-4" /> Hold
+                          </button>
+                          <button onClick={() => updateVisit(selectedVisit.id, { status: 'completed' })} className="py-2.5 rounded-xl bg-emerald-50 text-emerald-700 text-sm font-semibold flex items-center justify-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4" /> Done
+                          </button>
+                        </div>
+
+                        {/* ---- 1. Subjective ---- */}
+                        <section>
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">1 · Complaint</h3>
+                          <textarea
+                            rows={2}
+                            value={selectedVisit.complaint}
+                            onChange={e => updateVisit(selectedVisit.id, { complaint: e.target.value })}
+                            placeholder="Why the patient came in, in their own words"
+                            className="w-full text-sm border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                          />
+                        </section>
+
+                        {/* ---- 2. Objective ---- */}
+                        <section>
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">2 · Vitals</h3>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {([
+                              ['bp', 'BP', '120/80'],
+                              ['temp', 'Temp °F', '98.6'],
+                              ['weight', 'Weight kg', '70'],
+                              ['spo2', 'SpO2 %', '98'],
+                            ] as const).map(([key, label, hint]) => (
+                              <label key={key} className="block">
+                                <span className="block text-[11px] font-medium text-slate-500 mb-1">{label}</span>
+                                <input
+                                  value={vitalsDraft[key]}
+                                  onChange={e => setVitalsDraft({ ...vitalsDraft, [key]: e.target.value })}
+                                  onBlur={commitVitals}
+                                  placeholder={hint}
+                                  className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                                />
+                              </label>
                             ))}
                           </div>
-                        )}
-                        <div className="grid grid-cols-12 gap-1.5">
+
+                          <label className="block mt-3">
+                            <span className="block text-[11px] font-medium text-slate-500 mb-1">Allergies</span>
+                            <div className="flex gap-2">
+                              <input
+                                value={selectedVisit.allergies}
+                                onChange={e => updateVisit(selectedVisit.id, { allergies: e.target.value })}
+                                placeholder="e.g. Penicillin — rash"
+                                className="flex-1 px-2.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              />
+                              <button
+                                onClick={() => updateVisit(selectedVisit.id, { allergies: 'NKDA' })}
+                                className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
+                              >
+                                No allergies
+                              </button>
+                            </div>
+                          </label>
+                        </section>
+
+                        {/* ---- 3. Assessment ---- */}
+                        <section>
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">3 · Diagnosis</h3>
+                          <input
+                            value={selectedVisit.diagnosis}
+                            onChange={e => updateVisit(selectedVisit.id, { diagnosis: e.target.value })}
+                            placeholder="Working diagnosis, e.g. Acute tonsillitis"
+                            className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-200"
+                          />
+                        </section>
+
+                        {/* ---- 4. Plan ---- */}
+                        <section>
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">4 · Prescription</h3>
+
+                          {selectedVisit.rx.length > 0 && (
+                            <div className="space-y-1.5 mb-2">
+                              {selectedVisit.rx.map((item, idx) => (
+                                <div key={idx} className="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg text-sm border border-slate-200">
+                                  <span className="min-w-0 truncate">
+                                    <strong>{item.medicine}</strong>
+                                    <span className="text-slate-500"> · {item.dosage} · {item.days}</span>
+                                  </span>
+                                  <button
+                                    onClick={() => updateVisit(selectedVisit.id, { rx: selectedVisit.rx.filter((_, i) => i !== idx) })}
+                                    className="text-slate-400 hover:text-rose-600 shrink-0 ml-2"
+                                    aria-label={`Remove ${item.medicine}`}
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Medicine name gets its own row: at 5 of 12 columns it
+                              truncated every real drug name. */}
                           <input
                             placeholder="Medicine name"
                             value={rxInput.medicine}
                             onChange={e => setRxInput({ ...rxInput, medicine: e.target.value })}
-                            className="col-span-5 px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
+                            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg mb-1.5 focus:outline-none focus:ring-2 focus:ring-blue-200"
                           />
-                          <select
-                            value={rxInput.dosage}
-                            onChange={e => setRxInput({ ...rxInput, dosage: e.target.value })}
-                            className="col-span-3 px-1.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                          >
-                            <option value="1-0-1">1-0-1</option>
-                            <option value="1-0-0">1-0-0</option>
-                            <option value="0-0-1">0-0-1</option>
-                            <option value="1-1-1">1-1-1</option>
-                            <option value="SOS">SOS</option>
-                          </select>
-                          <input
-                            placeholder="5 days"
-                            value={rxInput.days}
-                            onChange={e => setRxInput({ ...rxInput, days: e.target.value })}
-                            className="col-span-2 px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
+                          <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
+                            <label className="block">
+                              <span className="block text-[11px] font-medium text-slate-500 mb-1">Dosage</span>
+                              <select
+                                value={rxInput.dosage}
+                                onChange={e => setRxInput({ ...rxInput, dosage: e.target.value })}
+                                className="w-full px-2 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              >
+                                <option value="1-0-1">1-0-1 (morning, night)</option>
+                                <option value="1-0-0">1-0-0 (morning)</option>
+                                <option value="0-0-1">0-0-1 (night)</option>
+                                <option value="1-1-1">1-1-1 (three times)</option>
+                                <option value="SOS">SOS (if needed)</option>
+                              </select>
+                            </label>
+                            <label className="block">
+                              <span className="block text-[11px] font-medium text-slate-500 mb-1">Duration</span>
+                              <input
+                                placeholder="5 days"
+                                value={rxInput.days}
+                                onChange={e => setRxInput({ ...rxInput, days: e.target.value })}
+                                className="w-full px-2 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              />
+                            </label>
+                            <button
+                              onClick={() => {
+                                if (!rxInput.medicine.trim()) return;
+                                updateVisit(selectedVisit.id, { rx: [...selectedVisit.rx, rxInput] });
+                                setRxInput({ medicine: '', dosage: '1-0-1', days: '5 days' });
+                              }}
+                              className="self-end px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-semibold"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        </section>
+
+                        {/* ---- Investigations ---- */}
+                        <section>
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Investigations</h3>
+                          <div className="flex flex-wrap gap-1.5">
+                            {LAB_OPTIONS.map(lab => {
+                              const active = selectedVisit.labs.includes(lab);
+                              return (
+                                <button
+                                  key={lab}
+                                  onClick={() => {
+                                    const nextLabs = active
+                                      ? selectedVisit.labs.filter(l => l !== lab)
+                                      : [...selectedVisit.labs, lab];
+                                    updateVisit(selectedVisit.id, { labs: nextLabs });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+                                    active ? 'bg-blue-600 text-white border-blue-600' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {lab}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+
+                        {/* ---- Notes + follow-up ---- */}
+                        <section>
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Notes &amp; follow-up</h3>
+                          <textarea
+                            rows={3}
+                            value={vitalsDraft.notes}
+                            onChange={e => setVitalsDraft({ ...vitalsDraft, notes: e.target.value })}
+                            onBlur={commitVitals}
+                            placeholder="Advice, diet, what to watch for"
+                            className="w-full text-sm border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200"
                           />
-                          <button
-                            onClick={() => {
-                              if (!rxInput.medicine) return;
-                              updateVisit(selectedVisit.id, { rx: [...selectedVisit.rx, rxInput] });
-                              setRxInput({ medicine: '', dosage: '1-0-1', days: '5 days' });
-                            }}
-                            className="col-span-2 bg-slate-900 text-white rounded-lg text-xs font-semibold"
-                          >
-                            + Add
+                          <div className="grid sm:grid-cols-2 gap-2 mt-2">
+                            <label className="block">
+                              <span className="block text-[11px] font-medium text-slate-500 mb-1">Follow-up date</span>
+                              <input
+                                type="date"
+                                value={selectedVisit.followUpDate}
+                                onChange={e => updateVisit(selectedVisit.id, { followUpDate: e.target.value })}
+                                className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="block text-[11px] font-medium text-slate-500 mb-1">Follow-up note</span>
+                              <input
+                                value={selectedVisit.followUp}
+                                onChange={e => updateVisit(selectedVisit.id, { followUp: e.target.value })}
+                                placeholder="e.g. Review in 1 week"
+                                className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              />
+                            </label>
+                          </div>
+                        </section>
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button onClick={() => window.print()} className="py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center justify-center gap-1.5">
+                            <Printer className="w-4 h-4" /> Print Rx
+                          </button>
+                          <button onClick={() => sendWhatsApp(selectedVisit)} className="py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold flex items-center justify-center gap-1.5">
+                            <MessageCircle className="w-4 h-4" /> WhatsApp
                           </button>
                         </div>
-                      </div>
 
-                      {/* Lab / Investigation Orders */}
-                      <div>
-                        <label className="text-xs font-semibold text-slate-600 block mb-1.5">Lab / Tests Advised</label>
-                        <div className="flex flex-wrap gap-1.5">
-                          {LAB_OPTIONS.map(lab => {
-                            const active = selectedVisit.labs.includes(lab);
-                            return (
-                              <button
-                                key={lab}
-                                onClick={() => {
-                                  const nextLabs = active
-                                    ? selectedVisit.labs.filter(l => l !== lab)
-                                    : [...selectedVisit.labs, lab];
-                                  updateVisit(selectedVisit.id, { labs: nextLabs });
-                                }}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
-                                  active ? 'bg-blue-600 text-white border-blue-600' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                {lab}
+                        <div className="pt-3 border-t border-slate-200">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1">
+                            <ArrowRightLeft className="w-3.5 h-3.5" /> Transfer to another doctor
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {doctors.filter(d => d.id !== selectedVisit.doctorId).map(d => (
+                              <button key={d.id} onClick={() => transferDoctor(selectedVisit.id, d.id)} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-100">
+                                → {d.name}
                               </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <textarea
-                        rows={2} value={vitalsDraft.notes}
-                        onChange={(e) => setVitalsDraft({ ...vitalsDraft, notes: e.target.value })}
-                        onBlur={commitVitals}
-                        placeholder="Clinical Notes / Advice..."
-                        className="w-full text-sm border border-slate-200 rounded-xl p-2.5"
-                      />
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <button onClick={() => window.print()} className="py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold flex items-center justify-center gap-1.5"><Printer className="w-3.5 h-3.5" /> Print Rx</button>
-                        <button onClick={() => sendWhatsApp(selectedVisit)} className="py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"><MessageCircle className="w-3.5 h-3.5" /> WhatsApp</button>
-                      </div>
-
-                      <div className="pt-2 border-t border-slate-200">
-                        <label className="text-xs font-semibold text-slate-600 flex items-center gap-1 mb-2"><ArrowRightLeft className="w-3.5 h-3.5" /> Transfer Doctor</label>
-                        <div className="flex flex-wrap gap-2">
-                          {doctors.filter(d => d.id !== selectedVisit.doctorId).map(d => (
-                            <button key={d.id} onClick={() => transferDoctor(selectedVisit.id, d.id)} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-100">
-                              → {d.name}
-                            </button>
-                          ))}
+                            ))}
+                            {doctors.length <= 1 && (
+                              <p className="text-xs text-slate-400">This clinic has only one doctor.</p>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  )}
-                </div>
+                  );
+                })()}
               </div>
             </div>
           )}

@@ -55,10 +55,17 @@ export type VisitRow = {
   weight: string | null;
   spo2: string | null;
   notes: string | null;
+  /** Subjective: why they came in. */
+  chief_complaint: string | null;
+  /** Assessment: the working diagnosis. */
+  diagnosis: string | null;
+  /** Known drug allergies, or NKDA. Blank means "not asked yet". */
+  allergies: string | null;
   rx: unknown;
   labs: unknown;
   history: unknown;
   follow_up: string | null;
+  follow_up_date: string | null;
   visit_date: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -106,7 +113,7 @@ export function todayISO(): string {
 }
 
 const VISIT_COLUMNS =
-  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,notes,rx,labs,history,follow_up,visit_date,created_at,updated_at';
+  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
 
 const DOCTOR_COLUMNS =
   'id,clinic_id,name,specialty,qualification,council,reg_no,email,phone,member_user_id,fee,color,active,created_at,updated_at';
