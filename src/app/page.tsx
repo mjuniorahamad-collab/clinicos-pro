@@ -15,6 +15,7 @@ import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import PasswordRecovery from '../components/PasswordRecovery';
 import LinkProblem from '../components/LinkProblem';
+import SetPassword from '../components/SetPassword';
 
 /**
  * State Medical Councils. A prescription must name the council that issued the
@@ -582,7 +583,7 @@ export default function ClinicOSPro() {
     { id: 'patients', label: 'Patients', icon: <Users className="w-4 h-4" /> },
     { id: 'billing', label: 'Billing & Accounts', icon: <Receipt className="w-4 h-4" />, ownerOnly: true },
     { id: 'doctors', label: 'Doctors & Staff', icon: <UserPlus className="w-4 h-4" />, ownerOnly: true },
-    { id: 'settings', label: 'Clinic Settings', icon: <Settings className="w-4 h-4" />, ownerOnly: true },
+    { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
   ];
 
   /* ------------------------------------------------------------ gating */
@@ -842,7 +843,7 @@ export default function ClinicOSPro() {
                  activeTab === 'followups' ? 'Follow-up Reminders' :
                  activeTab === 'patients' ? 'Patient Directory' :
                  activeTab === 'billing' ? 'Billing & Accounts' :
-                 activeTab === 'doctors' ? 'Doctors & Staff' : 'Clinic Settings'}
+                 activeTab === 'doctors' ? 'Doctors & Staff' : 'Settings'}
               </h2>
             </div>
           </div>
@@ -1897,6 +1898,25 @@ export default function ClinicOSPro() {
           )}
 
           {/* STAFF ACCESS (owner only) */}
+          {/* Password lives outside the owner-only card: the person who signed in
+              by email code is usually the doctor, not the owner. */}
+          {activeTab === 'settings' && (
+            <div className="max-w-xl mb-6">
+              <SetPassword
+                store={store}
+                email={data.session?.email ?? null}
+                onDone={message => setBanner({ tone: 'ok', text: message })}
+              />
+            </div>
+          )}
+
+          {activeTab === 'settings' && actingRole !== 'owner' && (
+            <p className="max-w-xl mb-4 text-xs text-slate-500">
+              Clinic profile and staff access are managed by the clinic owner. You can manage your
+              own sign-in password above.
+            </p>
+          )}
+
           {activeTab === 'settings' && actingRole === 'owner' && (
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-xl space-y-4">
               <div className="flex items-center gap-2 font-bold text-slate-900">
