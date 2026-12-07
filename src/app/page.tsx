@@ -23,6 +23,13 @@ import SetPasswordGate from '../components/SetPasswordGate';
  * registration (IMC 2002, clause 7.13), so this is a picklist rather than free
  * text — free text is how typos end up printed on a legal document.
  */
+/**
+ * Postgres columns typed `uuid` reject anything else outright. Validating here
+ * turns a raw `invalid input syntax for type uuid` into a sentence a receptionist
+ * can act on.
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const COUNCILS = [
   'Andhra Pradesh Medical Council',
   'Arunachal Pradesh Medical Council',
@@ -371,8 +378,10 @@ export default function ClinicOSPro() {
     e.preventDefault();
     if (!store || !data.clinicId) return;
     if (!newVisit.name.trim() || !newVisit.phone.trim()) return;
-    if (!newVisit.doctorId) {
-      notify('Add a doctor first (Doctors & Staff tab).');
+    // doctor_id is a uuid column. 'reception' and '' are not uuids, and passing
+    // either straight through produced `invalid input syntax for type uuid`.
+    if (!newVisit.doctorId || !UUID_RE.test(newVisit.doctorId)) {
+      notify('Pick the doctor this patient is being booked with.');
       return;
     }
     const phoneDigits = newVisit.phone.replace(/\D/g, '');
@@ -416,7 +425,7 @@ export default function ClinicOSPro() {
     await data.refresh();
     setNewVisit({
       name: '', phone: '', age: '', gender: 'M',
-      doctorId: actingRole === 'owner' ? doctors[0]?.id || '' : actingRole,
+      doctorId: bookingDoctorId() ?? '',
       slot: 'Walk-in',
       paymentMode: 'Cash', paid: true, bp: '', temp: '', weight: '', spo2: '', notes: ''
     });
@@ -508,6 +517,10 @@ export default function ClinicOSPro() {
   };
 
   const transferDoctor = (visitId: string, targetDocId: string) => {
+    if (!UUID_RE.test(targetDocId)) {
+      notify('Pick a doctor to transfer this patient to.');
+      return;
+    }
     const currentVisit = visits.find(v => v.id === visitId);
     if (!currentVisit) return;
     const oldDoc = doctors.find(d => d.id === currentVisit.doctorId);
@@ -594,6 +607,23 @@ export default function ClinicOSPro() {
   });
 
   const activeDoc = doctors.find(d => d.id === role);
+
+  /**
+   * The doctor a new token should be booked under.
+   *
+   * `actingRole` can be 'reception' — a front-desk mode, not a doctor. Sending it
+   * as doctor_id fails with `invalid input syntax for type uuid: "reception"`,
+   * which is what the owner saw when raising a token as a receptionist.
+   *
+   * A receptionist books into the doctor currently on duty; if nobody is
+   * selected that is the first active doctor. Null is a valid answer when the
+   * clinic has no doctors at all, and the caller must not insert in that case.
+   */
+  const bookingDoctorId = (): string | null => {
+    const direct = doctors.find(d => d.id === role);
+    if (direct) return direct.id;
+    return doctors[0]?.id ?? null;
+  };
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; ownerOnly?: boolean }[] = [
     { id: 'dashboard', label: 'Owner Dashboard', icon: <LayoutDashboard className="w-4 h-4" />, ownerOnly: true },
@@ -917,7 +947,7 @@ export default function ClinicOSPro() {
             </button>
             <button
               onClick={() => {
-                setNewVisit(prev => ({ ...prev, doctorId: actingRole === 'owner' ? doctors[0]?.id || '' : actingRole }));
+                setNewVisit(prev => ({ ...prev, doctorId: bookingDoctorId() ?? '' }));
                 setShowAddModal(true);
               }}
               className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition"
@@ -2240,7 +2270,11 @@ export default function ClinicOSPro() {
                 <input type="number" placeholder="Age" value={newVisit.age} onChange={e => setNewVisit({ ...newVisit, age: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <select value={newVisit.doctorId} onChange={e => setNewVisit({ ...newVisit, doctorId: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
+                <select
+                  value={doctors.some(d => d.id === newVisit.doctorId) ? newVisit.doctorId : bookingDoctorId() ?? ''}
+                  onChange={e => setNewVisit({ ...newVisit, doctorId: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                >
                   {doctors.map(d => <option key={d.id} value={d.id}>{d.name} (₹{d.fee})</option>)}
                 </select>
                 <select value={newVisit.slot} onChange={e => setNewVisit({ ...newVisit, slot: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
