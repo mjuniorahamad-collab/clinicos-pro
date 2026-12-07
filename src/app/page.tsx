@@ -114,13 +114,20 @@ interface RxItem {
   days: string;
 }
 
+const GENDER_LABEL: Record<string, string> = { M: 'Male', F: 'Female', O: 'Other' };
+/** Long form for the chart/slip: shows an em dash instead of a made-up value. */
+const genderLabel = (g: string) => GENDER_LABEL[g] ?? 'Not recorded';
+/** Short form inside "32y/M" style chips. */
+const genderShort = (g: string) => (GENDER_LABEL[g] ? g : '—');
+
 interface Visit {
   id: string;
   token: number;
   name: string;
   phone: string;
   age: string;
-  gender: 'M' | 'F' | 'O';
+  /** '' means not recorded — we never invent a gender the clerk did not pick. */
+  gender: 'M' | 'F' | 'O' | '';
   doctorId: string;
   slot: string;
   status: 'waiting' | 'in_consultation' | 'hold' | 'completed';
@@ -131,6 +138,10 @@ interface Visit {
   temp: string;
   weight: string;
   spo2: string;
+  /** Optional at token stage; needed on a medico-legal record. */
+  address: string;
+  /** ABHA (Ayushman Bharat Health Account) number, optional. */
+  abhaId: string;
   notes: string;
   /** Subjective: why they came in. */
   complaint: string;
@@ -208,9 +219,11 @@ export default function ClinicOSPro() {
   const [showAddModal, setShowAddModal] = useState(false);
 
   const [newVisit, setNewVisit] = useState({
-    name: '', phone: '', age: '', gender: 'M' as 'M' | 'F' | 'O',
-    doctorId: 'doc1', slot: 'Walk-in', paymentMode: 'Cash' as 'Cash' | 'UPI', paid: true,
-    bp: '', temp: '', weight: '', spo2: '', notes: ''
+    // gender starts empty on purpose: a default of 'M' silently files every
+    // female patient as male when the receptionist does not look at the field.
+    name: '', phone: '', age: '', gender: '' as '' | 'M' | 'F' | 'O',
+    doctorId: '', slot: 'Walk-in', paymentMode: 'Cash' as 'Cash' | 'UPI', paid: true,
+    bp: '', temp: '', weight: '', spo2: '', address: '', abhaId: '', notes: ''
   });
   const [rxInput, setRxInput] = useState({ medicine: '', dosage: '1-0-1', days: '5 days' });
   const [newExpense, setNewExpense] = useState({ title: '', amount: '', category: 'Clinic' });
@@ -249,7 +262,7 @@ export default function ClinicOSPro() {
     name: v.patient_name,
     phone: v.phone,
     age: v.age ?? '-',
-    gender: ((v.gender as Visit['gender']) || 'M'),
+    gender: ((v.gender as Visit['gender']) || ''),
     doctorId: v.doctor_id ?? '',
     slot: v.slot ?? 'Walk-in',
     status: (v.status as Visit['status']) || 'waiting',
@@ -260,6 +273,8 @@ export default function ClinicOSPro() {
     temp: v.temp ?? '',
     weight: v.weight ?? '',
     spo2: v.spo2 ?? '',
+    address: v.address ?? '',
+    abhaId: v.abha_id ?? '',
     notes: v.notes ?? '',
     complaint: v.chief_complaint ?? '',
     diagnosis: v.diagnosis ?? '',
@@ -416,6 +431,8 @@ export default function ClinicOSPro() {
       temp: newVisit.temp,
       weight: newVisit.weight,
       spo2: newVisit.spo2,
+      address: newVisit.address,
+      abhaId: newVisit.abhaId,
       notes: newVisit.notes,
     });
     if (error) {
@@ -424,10 +441,11 @@ export default function ClinicOSPro() {
     }
     await data.refresh();
     setNewVisit({
-      name: '', phone: '', age: '', gender: 'M',
+      name: '', phone: '', age: '', gender: '',
       doctorId: bookingDoctorId() ?? '',
       slot: 'Walk-in',
-      paymentMode: 'Cash', paid: true, bp: '', temp: '', weight: '', spo2: '', notes: ''
+      paymentMode: 'Cash', paid: true, bp: '', temp: '', weight: '', spo2: '',
+      address: '', abhaId: '', notes: ''
     });
     setShowAddModal(false);
   };
@@ -455,6 +473,8 @@ export default function ClinicOSPro() {
     if (updates.temp !== undefined) patch.temp = updates.temp;
     if (updates.weight !== undefined) patch.weight = updates.weight;
     if (updates.spo2 !== undefined) patch.spo2 = updates.spo2;
+    if (updates.address !== undefined) patch.address = updates.address;
+    if (updates.abhaId !== undefined) patch.abha_id = updates.abhaId;
     if (updates.notes !== undefined) patch.notes = updates.notes;
     if (updates.complaint !== undefined) patch.chief_complaint = updates.complaint;
     if (updates.diagnosis !== undefined) patch.diagnosis = updates.diagnosis;
@@ -740,7 +760,7 @@ export default function ClinicOSPro() {
             </div>
           </div>
           <div className="flex justify-between text-sm mb-6 bg-slate-100 p-3 rounded">
-            <span><strong>Patient:</strong> {selectedVisit.name} ({selectedVisit.age}y/{selectedVisit.gender})</span>
+            <span><strong>Patient:</strong> {selectedVisit.name} ({selectedVisit.age}y/{genderShort(selectedVisit.gender)})</span>
             <span><strong>Phone:</strong> {selectedVisit.phone}</span>
             <span><strong>Token:</strong> #{selectedVisit.token}</span>
             <span><strong>Date:</strong> {new Date().toLocaleDateString('en-IN')}</span>
@@ -1187,7 +1207,7 @@ export default function ClinicOSPro() {
                                 {v.name}
                               </div>
                               <div className="text-[11px] text-slate-500 truncate">
-                                {v.age}y/{v.gender}
+                                {v.age}y/{genderShort(v.gender)}
                                 {actingRole === 'owner' && doc ? ` · ${doc.name}` : ''}
                               </div>
                             </div>
@@ -1236,9 +1256,16 @@ export default function ClinicOSPro() {
                             <div className="min-w-0">
                               <h2 className="text-xl font-bold text-slate-900 truncate">{selectedVisit.name}</h2>
                               <p className="text-sm text-slate-500 mt-0.5">
-                                {selectedVisit.age}y · {selectedVisit.gender === 'M' ? 'Male' : selectedVisit.gender === 'F' ? 'Female' : 'Other'}
+                                {selectedVisit.age}y · {genderLabel(selectedVisit.gender)}
                                 {selectedVisit.phone ? ` · ${selectedVisit.phone}` : ''}
                               </p>
+                              {(selectedVisit.address || selectedVisit.abhaId) && (
+                                <p className="text-xs text-slate-500 mt-1 truncate">
+                                  {selectedVisit.abhaId ? `ABHA ${selectedVisit.abhaId}` : ''}
+                                  {selectedVisit.abhaId && selectedVisit.address ? ' · ' : ''}
+                                  {selectedVisit.address}
+                                </p>
+                              )}
                               {visitDoc && (
                                 <p className="text-xs text-slate-400 mt-1">
                                   {visitDoc.name}{visitDoc.qualification ? `, ${visitDoc.qualification}` : ''}
@@ -1605,7 +1632,7 @@ export default function ClinicOSPro() {
                       <td className="p-4 font-semibold text-slate-900">
                         {v.name}{' '}
                         <span className="text-xs font-normal text-slate-400">
-                          ({v.age}y/{v.gender})
+                          ({v.age}y/{genderShort(v.gender)})
                         </span>
                       </td>
                       <td className="p-4 text-slate-600">{v.phone}</td>
@@ -1651,7 +1678,13 @@ export default function ClinicOSPro() {
                     {visits.filter(v => billingFilter === 'all' ? true : billingFilter === 'paid' ? v.paid : !v.paid).map(v => (
                       <tr key={v.id}>
                         <td className="p-4 font-bold text-slate-900">#{v.token}</td>
-                        <td className="p-4 text-slate-900">{v.name}</td>
+                        <td className="p-4 text-slate-900">
+                          {v.name}
+                          <span className="block text-xs font-normal text-slate-500">
+                            {v.age}y · {genderLabel(v.gender)}
+                            {v.abhaId ? ` · ABHA ${v.abhaId}` : ''}
+                          </span>
+                        </td>
                         <td className="p-4 text-slate-700">{doctors.find(d => d.id === v.doctorId)?.name || '—'}</td>
                         <td className="p-4 font-semibold text-slate-900">₹{v.fee}</td>
                         <td className="p-4">
@@ -2269,6 +2302,28 @@ export default function ClinicOSPro() {
                 <input type="tel" required placeholder="Phone *" value={newVisit.phone} onChange={e => setNewVisit({ ...newVisit, phone: e.target.value })} className="col-span-2 px-3 py-2 border border-slate-200 rounded-xl text-sm" />
                 <input type="number" placeholder="Age" value={newVisit.age} onChange={e => setNewVisit({ ...newVisit, age: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">Gender</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {([['M', 'Male'], ['F', 'Female'], ['O', 'Other']] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={newVisit.gender === value}
+                      onClick={() => setNewVisit({ ...newVisit, gender: newVisit.gender === value ? '' : value })}
+                      className={`px-3 py-2 rounded-xl text-sm font-semibold border transition ${
+                        newVisit.gender === value
+                          ? 'border-blue-600 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input type="text" placeholder="Address (optional)" value={newVisit.address} onChange={e => setNewVisit({ ...newVisit, address: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              <input type="text" inputMode="numeric" placeholder="ABHA number (optional)" value={newVisit.abhaId} onChange={e => setNewVisit({ ...newVisit, abhaId: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               <div className="grid grid-cols-2 gap-2">
                 <select
                   value={doctors.some(d => d.id === newVisit.doctorId) ? newVisit.doctorId : bookingDoctorId() ?? ''}

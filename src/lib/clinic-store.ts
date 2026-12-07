@@ -54,6 +54,10 @@ export type VisitRow = {
   temp: string | null;
   weight: string | null;
   spo2: string | null;
+  /** Optional at token stage; needed on a medico-legal record. */
+  address: string | null;
+  /** ABHA (Ayushman Bharat Health Account) number, optional. */
+  abha_id: string | null;
   notes: string | null;
   /** Subjective: why they came in. */
   chief_complaint: string | null;
@@ -113,7 +117,7 @@ export function todayISO(): string {
 }
 
 const VISIT_COLUMNS =
-  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
+  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,address,abha_id,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
 
 const DOCTOR_COLUMNS =
   'id,clinic_id,name,specialty,qualification,council,reg_no,email,phone,member_user_id,fee,color,active,created_at,updated_at';
@@ -222,6 +226,8 @@ export type ClinicStore = {
       weight: string;
       spo2: string;
       notes: string;
+      address?: string;
+      abhaId?: string;
     }
   ): Promise<{ error?: string; visit?: VisitRow }>;
   updateVisit(id: string, patch: Record<string, unknown>): Promise<{ error?: string }>;
@@ -549,6 +555,8 @@ export function createClinicStore(): ClinicStore | null {
         p_age: input.age,
         p_gender: input.gender,
         p_slot: input.slot,
+        p_address: input.address ?? '',
+        p_abha: input.abhaId ?? '',
       });
       if (error) return { error: friendlyDbError(error.message) };
 
@@ -558,9 +566,10 @@ export function createClinicStore(): ClinicStore | null {
         paid: input.paid,
         payment_mode: input.paid ? input.paymentMode : 'Pending',
       };
-      for (const key of ['bp', 'temp', 'weight', 'spo2', 'notes'] as const) {
+      for (const key of ['bp', 'temp', 'weight', 'spo2', 'address', 'notes'] as const) {
         if (input[key]) patch[key] = input[key];
       }
+      if (input.abhaId) patch.abha_id = input.abhaId;
       if (Object.keys(patch).length) await db.from('visits').update(patch).eq('id', visit.id);
 
       return { visit: { ...visit, ...patch } as VisitRow };
