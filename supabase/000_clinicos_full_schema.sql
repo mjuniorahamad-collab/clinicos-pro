@@ -61,6 +61,13 @@ create table if not exists public.visits (
   weight text default '',
   spo2 text default '',
   notes text default '',
+  -- SOAP: Subjective (complaint) -> Objective (vitals) -> Assessment (diagnosis)
+  -- -> Plan (rx, labs, follow-up). Allergies is its own column because a blank
+  -- must not be read as "no allergies" when it means "not asked".
+  chief_complaint text not null default '',
+  diagnosis text not null default '',
+  allergies text not null default '',
+  follow_up_date date,
   rx jsonb default '[]'::jsonb,
   labs jsonb default '[]'::jsonb,
   history jsonb default '[]'::jsonb,
