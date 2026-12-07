@@ -50,7 +50,7 @@ create table if not exists public.visits (
   patient_name text not null,
   phone text not null,
   age text default '-',
-  gender text default 'M',
+  gender text default '',
   slot text default 'Walk-in',
   status text not null default 'waiting',
   fee integer not null default 300,
@@ -60,6 +60,8 @@ create table if not exists public.visits (
   temp text default '',
   weight text default '',
   spo2 text default '',
+  address text not null default '',
+  abha_id text not null default '',
   notes text default '',
   -- SOAP: Subjective (complaint) -> Objective (vitals) -> Assessment (diagnosis)
   -- -> Plan (rx, labs, follow-up). Allergies is its own column because a blank
@@ -170,7 +172,8 @@ end $$;
 
 create or replace function public.register_visit(
   p_clinic uuid, p_doctor uuid, p_patient text, p_phone text,
-  p_age text default '-', p_gender text default 'M', p_slot text default 'Walk-in')
+  p_age text default '-', p_gender text default '', p_slot text default 'Walk-in',
+  p_address text default '', p_abha text default '')
 returns public.visits
 language plpgsql security definer set search_path = public, pg_temp
 as $$
@@ -194,11 +197,14 @@ begin
       from public.visits v
      where v.clinic_id = p_clinic and v.doctor_id = p_doctor and v.visit_date = v_date;
     begin
-      insert into public.visits (clinic_id, doctor_id, token, patient_name, phone, age, gender, slot, status, fee, payment_mode, paid, visit_date)
+      insert into public.visits (clinic_id, doctor_id, token, patient_name, phone, age, gender, slot, address, abha_id, status, fee, payment_mode, paid, visit_date)
       values (p_clinic, p_doctor, v_token, trim(p_patient), trim(p_phone),
               coalesce(nullif(trim(p_age), ''), '-'),
-              coalesce(nullif(trim(p_gender), ''), 'M'),
+              -- No default: an unrecorded gender stays empty rather than becoming 'M'.
+              nullif(trim(p_gender), ''),
               coalesce(nullif(trim(p_slot), ''), 'Walk-in'),
+              coalesce(trim(p_address), ''),
+              coalesce(trim(p_abha), ''),
               'waiting', v_fee, 'Pending', false, v_date)
       returning * into v_row;
       return v_row;
