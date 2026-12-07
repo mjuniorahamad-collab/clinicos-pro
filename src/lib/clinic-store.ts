@@ -1,6 +1,6 @@
 'use client';
 
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { supabaseBrowser } from '@/lib/supabase';
 
 /* ------------------------------------------------------------------ types */
@@ -69,6 +69,14 @@ export type Session = {
   email: string;
   /** null until the user has created or joined a clinic */
   clinicId: string | null;
+  /**
+   * True when the account has no password of its own.
+   *
+   * Someone who arrived through an emailed link or code never chose a password,
+   * so every new device would demand another email. The app uses this to ask for
+   * one up front instead of hoping they find the Settings card.
+   */
+  needsPassword: boolean;
 };
 
 export type ClinicMemberRow = {
@@ -249,12 +257,29 @@ export function createClinicStore(): ClinicStore | null {
   // A session is a signed-in user — NOT a user with a clinic. Brand-new users
   // have no clinic yet and must still be treated as signed in, otherwise the
   // app bounces them back to the login screen (the sign-in "does nothing" bug).
+  /**
+   * A password-backed account lists an `email` identity. One created by an
+   * emailed link or code does not, so this is how we tell "has a password" from
+   * "has only ever proved they own the mailbox".
+   */
+  function hasPassword(user: User): boolean {
+    const methods = user.app_metadata?.providers as string[] | undefined;
+    if (Array.isArray(methods) && methods.length > 0) return methods.includes('email');
+    // Older tokens carry only a single provider string.
+    return (user.app_metadata?.provider as string | undefined) === 'email';
+  }
+
   async function resolveSession(): Promise<Session | null> {
     const { data } = await db.auth.getSession();
     const user = data.session?.user;
     if (!user) return null;
     const clinicId = await firstClinicId();
-    return { userId: user.id, email: user.email ?? '', clinicId };
+    return {
+      userId: user.id,
+      email: user.email ?? '',
+      clinicId,
+      needsPassword: !hasPassword(user),
+    };
   }
 
   async function firstClinicId(): Promise<string | null> {
@@ -379,7 +404,12 @@ export function createClinicStore(): ClinicStore | null {
           return;
         }
         const clinicId = await firstClinicId();
-        cb({ userId: user.id, email: user.email ?? '', clinicId });
+        cb({
+          userId: user.id,
+          email: user.email ?? '',
+          clinicId,
+          needsPassword: !hasPassword(user),
+        });
       });
       return () => data.subscription.unsubscribe();
     },

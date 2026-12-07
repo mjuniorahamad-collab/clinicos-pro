@@ -16,6 +16,7 @@ import Onboarding from '../components/Onboarding';
 import PasswordRecovery from '../components/PasswordRecovery';
 import LinkProblem from '../components/LinkProblem';
 import SetPassword from '../components/SetPassword';
+import SetPasswordGate from '../components/SetPasswordGate';
 
 /**
  * State Medical Councils. A prescription must name the council that issued the
@@ -173,6 +174,9 @@ export default function ClinicOSPro() {
   const [roleOverride, setRoleOverride] = useState<string | null>(null);
   /** True when the URL says an email link was rejected or already spent. */
   // Read once at mount: a rejected email link lands as a redirect carrying
+  // #error_code=otp_expired, not as a failed promise.
+  /** Dismissed the first-run password prompt; do not ask again this session. */
+  const [passwordPromptDismissed, setPasswordPromptDismissed] = useState(false);
   // #error_code=otp_expired, not as a failed promise.
   const [linkProblem, setLinkProblem] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -630,6 +634,20 @@ export default function ClinicOSPro() {
   }
 
   if (!data.session) return <AuthGate store={store} />;
+
+  // No password on the account yet: they got in through an emailed link or code.
+  // Ask now, while they are already here, rather than leaving them to discover
+  // the Settings card — which most people never do.
+  if (data.session.needsPassword && !passwordPromptDismissed) {
+    return (
+      <SetPasswordGate
+        store={store}
+        email={data.session.email}
+        onDone={() => setPasswordPromptDismissed(true)}
+        onSkip={() => setPasswordPromptDismissed(true)}
+      />
+    );
+  }
 
   // Signed in but no clinic visible. Either it is a brand-new account, or the
   // owner revoked access. Onboarding covers "create" and, when the user is
