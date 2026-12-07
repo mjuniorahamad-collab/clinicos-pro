@@ -1058,226 +1058,53 @@ main > div {
   animation: fadeUp 0.25s ease-out;
 }
 .glass-bg {
-  background: radial-gradient(circle at 15% 20%, rgba(16, 185, 129, 0.22), transparent 40%), radial-gradient(circle at 85% 15%, rgba(99, 102, 241, 0.22), transparent 40%), radial-gradient(circle at 75% 85%, rgba(6, 182, 212, 0.18), transparent 45%), linear-gradient(135deg, #041118 0%, #091e28 50%, #0b1326 100%) !important;
-  color: #f1f5f9 !important;
+  background: radial-gradient(circle at 15% 20%, rgba(16, 185, 129, 0.22), transparent 40%), radial-gradient(circle at 85% 15%, rgba(99, 102, 241, 0.22), transparent 40%), radial-gradient(circle at 75% 85%, rgba(6, 182, 212, 0.18), transparent 45%), linear-gradient(135deg, #041118 0%, #091e28 50%, #0b1326 100%);
+  color: #f1f5f9;
 }
-.bg-white, aside {
+
+/* ---------------------------------------------------------------------------
+   The dark skin is scoped to .dark-theme. It used to be applied to every page
+   unconditionally with !important, which is why the app looked dark in both
+   modes and why elements without explicit colour classes rendered white-on-white
+   (the patient names in the directory table).
+   --------------------------------------------------------------------------- */
+.dark-theme .bg-white,
+.dark-theme aside {
   background-color: rgba(255, 255, 255, 0.06) !important;
   backdrop-filter: blur(24px) saturate(150%) !important;
   -webkit-backdrop-filter: blur(24px) saturate(150%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  color: #f8fafc !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
 }
-.bg-slate-50, .bg-slate-100 {
+.dark-theme .bg-slate-50,
+.dark-theme .bg-slate-100 {
   background-color: rgba(255, 255, 255, 0.05) !important;
-  color: #e2e8f0 !important;
 }
-.border-slate-200, .border-slate-100, .border-slate-800 {
+.dark-theme .border-slate-200,
+.dark-theme .border-slate-100,
+.dark-theme .border-slate-800 {
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
-.text-slate-900, .text-slate-800, .text-slate-700 {
+.dark-theme .text-slate-900,
+.dark-theme .text-slate-800,
+.dark-theme .text-slate-700,
+.dark-theme .text-black {
   color: #f8fafc !important;
 }
-.text-slate-600, .text-slate-500, .text-slate-400 {
-  color: #94a3b8 !important;
+.dark-theme .text-slate-600,
+.dark-theme .text-slate-500,
+.dark-theme .text-slate-400 {
+  color: #cbd5e1 !important;
 }
-input, select, textarea {
+.dark-theme input,
+.dark-theme select,
+.dark-theme textarea {
   background-color: rgba(15, 23, 42, 0.55) !important;
   color: #f8fafc !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  border-color: rgba(255, 255, 255, 0.15) !important;
 }
-.shadow-sm {
+.dark-theme .shadow-sm {
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35) !important;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
-.shadow-sm:hover {
-  transform: translateY(-2px);
-  border-color: rgba(16, 185, 129, 0.4) !important;
+.dark-theme .shadow-sm:hover {
   box-shadow: 0 14px 36px rgba(16, 185, 129, 0.12) !important;
-}
-@property --tw-translate-x {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0;
-}
-@property --tw-translate-y {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0;
-}
-@property --tw-translate-z {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0;
-}
-@property --tw-space-y-reverse {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0;
-}
-@property --tw-divide-y-reverse {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0;
-}
-@property --tw-border-style {
-  syntax: "*";
-  inherits: false;
-  initial-value: solid;
-}
-@property --tw-leading {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-font-weight {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-tracking {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-shadow {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0 0 #0000;
-}
-@property --tw-shadow-color {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-shadow-alpha {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 100%;
-}
-@property --tw-inset-shadow {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0 0 #0000;
-}
-@property --tw-inset-shadow-color {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-inset-shadow-alpha {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 100%;
-}
-@property --tw-ring-color {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-ring-shadow {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0 0 #0000;
-}
-@property --tw-inset-ring-color {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-inset-ring-shadow {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0 0 #0000;
-}
-@property --tw-ring-inset {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-ring-offset-width {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --tw-ring-offset-color {
-  syntax: "*";
-  inherits: false;
-  initial-value: #fff;
-}
-@property --tw-ring-offset-shadow {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0 0 #0000;
-}
-@property --tw-backdrop-blur {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-brightness {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-contrast {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-grayscale {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-hue-rotate {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-invert {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-opacity {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-saturate {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-backdrop-sepia {
-  syntax: "*";
-  inherits: false;
-}
-@property --tw-duration {
-  syntax: "*";
-  inherits: false;
-}
-@layer properties {
-  @supports ((-webkit-hyphens: none) and (not (margin-trim: block))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
-    *, ::before, ::after, ::backdrop {
-      --tw-translate-x: 0;
-      --tw-translate-y: 0;
-      --tw-translate-z: 0;
-      --tw-space-y-reverse: 0;
-      --tw-divide-y-reverse: 0;
-      --tw-border-style: solid;
-      --tw-leading: initial;
-      --tw-font-weight: initial;
-      --tw-tracking: initial;
-      --tw-shadow: 0 0 #0000;
-      --tw-shadow-color: initial;
-      --tw-shadow-alpha: 100%;
-      --tw-inset-shadow: 0 0 #0000;
-      --tw-inset-shadow-color: initial;
-      --tw-inset-shadow-alpha: 100%;
-      --tw-ring-color: initial;
-      --tw-ring-shadow: 0 0 #0000;
-      --tw-inset-ring-color: initial;
-      --tw-inset-ring-shadow: 0 0 #0000;
-      --tw-ring-inset: initial;
-      --tw-ring-offset-width: 0px;
-      --tw-ring-offset-color: #fff;
-      --tw-ring-offset-shadow: 0 0 #0000;
-      --tw-backdrop-blur: initial;
-      --tw-backdrop-brightness: initial;
-      --tw-backdrop-contrast: initial;
-      --tw-backdrop-grayscale: initial;
-      --tw-backdrop-hue-rotate: initial;
-      --tw-backdrop-invert: initial;
-      --tw-backdrop-opacity: initial;
-      --tw-backdrop-saturate: initial;
-      --tw-backdrop-sepia: initial;
-      --tw-duration: initial;
-    }
-  }
 }

@@ -753,10 +753,10 @@ export default function ClinicOSPro() {
                   <tbody>
                     {selectedVisit.rx.map((r, i) => (
                       <tr key={i} className="border-b border-slate-200">
-                        <td className="p-2">{i + 1}</td>
-                        <td className="p-2 font-semibold">{r.medicine}</td>
-                        <td className="p-2">{r.dosage}</td>
-                        <td className="p-2">{r.days}</td>
+                        <td className="p-2 text-black">{i + 1}</td>
+                        <td className="p-2 font-semibold text-black">{r.medicine}</td>
+                        <td className="p-2 text-black">{r.dosage}</td>
+                        <td className="p-2 text-black">{r.days}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -937,7 +937,7 @@ export default function ClinicOSPro() {
                   : 'border-emerald-200 bg-emerald-50 text-emerald-800'
               }`}
             >
-              <span className="leading-relaxed">{banner.text}</span>
+              <span className="leading-relaxed text-slate-900">{banner.text}</span>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={() => { setBanner(null); data.clearError(); }}
@@ -999,7 +999,7 @@ export default function ClinicOSPro() {
                     <span className="p-1.5 bg-blue-50 text-blue-600 rounded-lg"><Users className="w-4 h-4" /></span>
                   </div>
                   <div className="flex items-baseline gap-2 mt-2">
-                    <span className="text-3xl font-bold">{visits.length}</span>
+                    <span className="text-3xl font-bold text-slate-900">{visits.length}</span>
                     <span className="text-xs text-emerald-600 font-semibold">
                       {visits.filter(v => v.status === 'completed').length} Done
                     </span>
@@ -1037,7 +1037,7 @@ export default function ClinicOSPro() {
                           <div className="flex items-center justify-between mb-2">
                             <div className="flex items-center gap-2.5">
                               <span className={`w-3 h-3 rounded-full ${doc.color}`}></span>
-                              <span className="font-bold text-sm">{doc.name}</span>
+                              <span className="font-bold text-sm text-slate-900">{doc.name}</span>
                               <span className="text-xs text-slate-500">{doc.specialty}</span>
                             </div>
                             <span className="font-bold text-emerald-700 text-sm">₹{docCollected} ({pct}%)</span>
@@ -1201,7 +1201,7 @@ export default function ClinicOSPro() {
                           <div className="flex items-center gap-4 min-w-0">
                             <div className="w-16 h-16 shrink-0 rounded-2xl bg-slate-900 text-white flex flex-col items-center justify-center leading-none">
                               <span className="text-[9px] font-semibold tracking-wider text-slate-400">TOKEN</span>
-                              <span className="text-2xl font-bold mt-0.5">{selectedVisit.token}</span>
+                              <span className="text-2xl font-bold mt-0.5 text-white">{selectedVisit.token}</span>
                             </div>
                             <div className="min-w-0">
                               <h2 className="text-xl font-bold text-slate-900 truncate">{selectedVisit.name}</h2>
@@ -1572,10 +1572,15 @@ export default function ClinicOSPro() {
                 <tbody className="divide-y divide-slate-100">
                   {filteredVisits.map(v => (
                     <tr key={v.id} className="hover:bg-slate-50">
-                      <td className="p-4 font-semibold">{v.name} <span className="text-xs text-slate-400">({v.age}y/{v.gender})</span></td>
+                      <td className="p-4 font-semibold text-slate-900">
+                        {v.name}{' '}
+                        <span className="text-xs font-normal text-slate-400">
+                          ({v.age}y/{v.gender})
+                        </span>
+                      </td>
                       <td className="p-4 text-slate-600">{v.phone}</td>
-                      <td className="p-4">{doctors.find(d => d.id === v.doctorId)?.name}</td>
-                      <td className="p-4 text-xs text-slate-500 max-w-xs truncate">{v.notes || '-'}</td>
+                      <td className="p-4 text-slate-700">{doctors.find(d => d.id === v.doctorId)?.name || '—'}</td>
+                      <td className="p-4 text-xs text-slate-500 max-w-xs truncate">{v.notes || '—'}</td>
                       <td className="p-4">
                         <button onClick={() => sendWhatsApp(v)} className="text-emerald-600 hover:underline text-xs font-semibold">WhatsApp</button>
                       </td>
@@ -1615,10 +1620,10 @@ export default function ClinicOSPro() {
                   <tbody className="divide-y divide-slate-100">
                     {visits.filter(v => billingFilter === 'all' ? true : billingFilter === 'paid' ? v.paid : !v.paid).map(v => (
                       <tr key={v.id}>
-                        <td className="p-4 font-bold">#{v.token}</td>
-                        <td className="p-4">{v.name}</td>
-                        <td className="p-4">{doctors.find(d => d.id === v.doctorId)?.name}</td>
-                        <td className="p-4 font-semibold">₹{v.fee}</td>
+                        <td className="p-4 font-bold text-slate-900">#{v.token}</td>
+                        <td className="p-4 text-slate-900">{v.name}</td>
+                        <td className="p-4 text-slate-700">{doctors.find(d => d.id === v.doctorId)?.name || '—'}</td>
+                        <td className="p-4 font-semibold text-slate-900">₹{v.fee}</td>
                         <td className="p-4">
                           <button
                             onClick={() => updateVisit(v.id, { paid: !v.paid, paymentMode: !v.paid ? 'Cash' : 'Pending' })}

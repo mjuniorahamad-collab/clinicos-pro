@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @keyframes fadeUp {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 1; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -9,53 +9,141 @@ main > div {
   animation: fadeUp 0.25s ease-out;
 }
 
-/* Deep Emerald & Indigo Glassmorphism (Matching Reference) */
+/* ===========================================================================
+   Theme layers
+   ---------------------------------------------------------------------------
+   Light is the default and needs no CSS: Tailwind's own utilities already
+   describe it (bg-white, text-slate-900, border-slate-200). This file used to
+   paint the dark glass treatment unconditionally with !important, which meant
+   the app had one theme no matter what the toggle said, and any element relying
+   on an inherited colour went white-on-white and disappeared.
+
+   Everything below is scoped to .dark-theme, the class the app puts on its
+   shell when dark mode is on. Nothing outside that scope is touched.
+
+   Order matters: the shell paints its background first, then cards, then text,
+   then form controls. Each only overrides what it must.
+   =========================================================================== */
+
+.dark-theme {
+  background: radial-gradient(circle at 15% 20%, rgba(16, 185, 129, 0.22), transparent 40%),
+              radial-gradient(circle at 85% 15%, rgba(99, 102, 241, 0.22), transparent 40%),
+              radial-gradient(circle at 75% 85%, rgba(6, 182, 212, 0.18), transparent 45%),
+              linear-gradient(135deg, #041118 0%, #091e28 50%, #0b1326 100%);
+  color: #f1f5f9;
+}
+
+/* The sign-in, onboarding and password screens own their full viewport and are
+   not inside the app shell, so they carry .glass-bg instead. */
 .glass-bg {
   background: radial-gradient(circle at 15% 20%, rgba(16, 185, 129, 0.22), transparent 40%),
               radial-gradient(circle at 85% 15%, rgba(99, 102, 241, 0.22), transparent 40%),
               radial-gradient(circle at 75% 85%, rgba(6, 182, 212, 0.18), transparent 45%),
-              linear-gradient(135deg, #041118 0%, #091e28 50%, #0b1326 100%) !important;
-  color: #f1f5f9 !important;
+              linear-gradient(135deg, #041118 0%, #091e28 50%, #0b1326 100%);
+  color: #f1f5f9;
 }
 
-.bg-white, aside {
+/* ---- cards, panels, sidebar ---- */
+.dark-theme .bg-white,
+.dark-theme aside {
   background-color: rgba(255, 255, 255, 0.06) !important;
-  backdrop-filter: blur(24px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(150%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  color: #f8fafc !important;
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
-.bg-slate-50, .bg-slate-100 {
+.dark-theme .bg-slate-50,
+.dark-theme .bg-slate-100 {
   background-color: rgba(255, 255, 255, 0.05) !important;
-  color: #e2e8f0 !important;
 }
 
-.border-slate-200, .border-slate-100, .border-slate-800 {
+.dark-theme .hover\:bg-slate-50:hover,
+.dark-theme .hover\:bg-slate-100:hover {
+  background-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+/* ---- borders ---- */
+.dark-theme .border-slate-200,
+.dark-theme .border-slate-100,
+.dark-theme .border-slate-300,
+.dark-theme .border-slate-800,
+.dark-theme .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.dark-theme .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
 
-.text-slate-900, .text-slate-800, .text-slate-700 {
+/* ---- text ----
+   Every heading and body colour the app uses must be listed here. A colour that
+   is missing keeps its light-theme value and turns into white-on-white — that
+   is exactly how patient names vanished from the directory table. */
+.dark-theme .text-slate-900,
+.dark-theme .text-slate-800,
+.dark-theme .text-slate-700,
+.dark-theme .text-black {
   color: #f8fafc !important;
 }
 
-.text-slate-600, .text-slate-500, .text-slate-400 {
+.dark-theme .text-slate-600,
+.dark-theme .text-slate-500 {
+  color: #cbd5e1 !important;
+}
+
+.dark-theme .text-slate-400 {
   color: #94a3b8 !important;
 }
 
-input, select, textarea {
+/* Tinted text sits on a matching tinted chip, so each keeps its hue but needs
+   more luminance to stay readable against the dark card. */
+.dark-theme .text-emerald-700,
+.dark-theme .text-emerald-600 { color: #6ee7b7 !important; }
+.dark-theme .text-blue-700,
+.dark-theme .text-blue-600   { color: #93c5fd !important; }
+.dark-theme .text-rose-700,
+.dark-theme .text-rose-600   { color: #fda4af !important; }
+.dark-theme .text-red-700,
+.dark-theme .text-red-600    { color: #fca5a5 !important; }
+.dark-theme .text-amber-700,
+.dark-theme .text-amber-800  { color: #fcd34d !important; }
+
+/* Tinted backgrounds: the light-mode pastels are too bright on a dark card. */
+.dark-theme .bg-emerald-50,
+.dark-theme .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.16) !important; }
+.dark-theme .bg-blue-50,
+.dark-theme .bg-blue-100    { background-color: rgba(59, 130, 246, 0.18) !important; }
+.dark-theme .bg-rose-50,
+.dark-theme .bg-rose-100,
+.dark-theme .bg-red-50,
+.dark-theme .bg-red-100     { background-color: rgba(244, 63, 94, 0.16) !important; }
+.dark-theme .bg-amber-50,
+.dark-theme .bg-amber-100   { background-color: rgba(245, 158, 11, 0.16) !important; }
+.dark-theme .bg-slate-200   { background-color: rgba(255, 255, 255, 0.12) !important; }
+
+/* ---- form controls ---- */
+.dark-theme input,
+.dark-theme select,
+.dark-theme textarea {
   background-color: rgba(15, 23, 42, 0.55) !important;
   color: #f8fafc !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  border-color: rgba(255, 255, 255, 0.15) !important;
 }
 
-.shadow-sm {
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35) !important;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+.dark-theme input::placeholder,
+.dark-theme textarea::placeholder {
+  color: #94a3b8 !important;
 }
 
-.shadow-sm:hover {
-  transform: translateY(-2px);
-  border-color: rgba(16, 185, 129, 0.4) !important;
-  box-shadow: 0 14px 36px rgba(16, 185, 129, 0.12) !important;
+/* ---- tables ---- */
+.dark-theme thead,
+.dark-theme th {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+  color: #cbd5e1 !important;
+}
+
+/* ---- elevation ---- */
+.dark-theme .shadow-sm {
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+
+.dark-theme .shadow-sm:hover {
+  box-shadow: 0 14px 36px rgba(16, 185, 129, 0.12);
 }
