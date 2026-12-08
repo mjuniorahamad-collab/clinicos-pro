@@ -20,6 +20,34 @@ create table if not exists public.clinics (
   created_at timestamptz not null default now()
 );
 
+-- Permanent patient identity: one row per person per clinic, UHID reused on
+-- every visit. A phone number can hold a whole household via patient_no.
+alter table public.clinics add column if not exists code text not null default '';
+
+create table if not exists public.patients (
+  id uuid primary key default gen_random_uuid(),
+  clinic_id uuid not null references public.clinics(id) on delete cascade,
+  uhid text not null,
+  phone_digits text not null,
+  patient_no integer not null default 1,
+  name text not null default '',
+  age text not null default '',
+  gender text not null default '',
+  phone text not null default '',
+  address text not null default '',
+  abha_id text not null default '',
+  guardian_name text not null default '',
+  guardian_relation text not null default '',
+  guardian_phone text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint patients_clinic_uhid_key unique (clinic_id, uhid),
+  constraint patients_clinic_phone_no_key unique (clinic_id, phone_digits, patient_no)
+);
+
+create index if not exists patients_phone_idx on public.patients (clinic_id, phone_digits);
+create index if not exists patients_name_idx on public.patients (clinic_id, lower(name));
+
 create table if not exists public.doctors (
   id uuid primary key default gen_random_uuid(),
   clinic_id uuid references public.clinics(id) on delete cascade,
@@ -66,6 +94,8 @@ create table if not exists public.visits (
   guardian_relation text not null default '',
   guardian_phone text not null default '',
   guardian_id_seen boolean not null default false,
+  patient_id uuid references public.patients(id) on delete set null,
+  patient_no integer,
   notes text default '',
   -- SOAP: Subjective (complaint) -> Objective (vitals) -> Assessment (diagnosis)
   -- -> Plan (rx, labs, follow-up). Allergies is its own column because a blank
@@ -138,6 +168,14 @@ create policy clinic_members_insert_owner on public.clinic_members for insert to
 drop policy if exists clinic_members_delete_owner on public.clinic_members;
 create policy clinic_members_delete_owner on public.clinic_members for delete to authenticated using (public.is_clinic_owner(clinic_id) and user_id <> auth.uid());
 
+alter table public.patients enable row level security;
+drop policy if exists patients_rw_member on public.patients;
+create policy patients_rw_member on public.patients for all to authenticated using (public.is_clinic_member(clinic_id)) with check (public.is_clinic_member(clinic_id));
+
+drop trigger if exists patients_touch_updated_at on public.patients;
+create trigger patients_touch_updated_at before update on public.patients
+  for each row execute function public.touch_updated_at();
+
 drop policy if exists doctors_rw_member on public.doctors;
 create policy doctors_rw_member on public.doctors for all to authenticated using (public.is_clinic_member(clinic_id)) with check (public.is_clinic_member(clinic_id));
 
@@ -174,12 +212,118 @@ begin
   return v_clinic;
 end $$;
 
+-- ------------------------------------------------------- patient identity
+create or replace function public.clinic_uhid_code(p_clinic uuid)
+returns text language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare v_code text; v_name text;
+begin
+  select nullif(trim(c.code), '') into v_code from public.clinics c where c.id = p_clinic;
+  if v_code is not null then return upper(v_code); end if;
+  select c.name into v_name from public.clinics c where c.id = p_clinic;
+  -- "Green Hospital" -> GH, "City Care Clinic" -> CC, else the first two letters.
+  v_code := upper(coalesce(
+    (regexp_match(coalesce(v_name, ''), '^\s*(\w)\w*\s+(\w)'))[1] ||
+    (regexp_match(coalesce(v_name, ''), '^\s*(\w)\w*\s+(\w)'))[2],
+    left(regexp_replace(coalesce(v_name, ''), '[^A-Za-z]', '', 'g'), 2)
+  ));
+  if coalesce(v_code, '') = '' then v_code := 'CL'; end if;
+  return v_code;
+end $$;
+
+create or replace function public.patient_next_no(p_clinic uuid, p_phone_digits text)
+returns integer language sql stable security definer set search_path = public, pg_temp
+as $$
+  select coalesce(max(p.patient_no), 0) + 1
+    from public.patients p
+   where p.clinic_id = p_clinic and p.phone_digits = p_phone_digits;
+$$;
+
+create or replace function public.patient_next_uhid(p_clinic uuid)
+returns text language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare v_code text := public.clinic_uhid_code(p_clinic); v_n integer;
+begin
+  select coalesce(max(case when p.uhid ~ ('^' || v_code || '-[0-9]+$')
+                           then nullif(regexp_replace(p.uhid, '^.*-', ''), '')::integer
+                           else 0 end), 0) + 1
+    into v_n
+    from public.patients p where p.clinic_id = p_clinic;
+  return v_code || '-' || lpad(v_n::text, 4, '0');
+end $$;
+
+create or replace function public.ensure_patient(
+  p_clinic uuid, p_name text, p_phone text, p_age text default '', p_gender text default '',
+  p_address text default '', p_abha text default '', p_guardian_name text default '',
+  p_guardian_relation text default '', p_guardian_phone text default '',
+  p_new_patient boolean default false)
+returns public.patients language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare v_row public.patients;
+        v_digits text := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
+        v_no integer; v_uhid text;
+begin
+  if not public.is_clinic_member(p_clinic) then
+    raise exception 'You do not have access to this clinic' using errcode = '42501';
+  end if;
+  if v_digits = '' then return null; end if;
+
+  if not coalesce(p_new_patient, false) then
+    select * into v_row from public.patients p
+     where p.clinic_id = p_clinic and p.phone_digits = v_digits and p.patient_no = 1 limit 1;
+    if v_row.id is not null then
+      -- Fill blanks only: a returning patient is never overwritten by today's typing.
+      update public.patients p set
+        name = coalesce(nullif(trim(p_name), ''), p.name),
+        age = coalesce(nullif(trim(p_age), ''), p.age),
+        gender = coalesce(nullif(trim(p_gender), ''), p.gender),
+        address = coalesce(nullif(trim(p_address), ''), p.address),
+        abha_id = coalesce(nullif(trim(p_abha), ''), p.abha_id),
+        guardian_name = coalesce(nullif(trim(p_guardian_name), ''), p.guardian_name),
+        guardian_relation = coalesce(nullif(trim(p_guardian_relation), ''), p.guardian_relation),
+        guardian_phone = coalesce(nullif(trim(p_guardian_phone), ''), p.guardian_phone),
+        phone = coalesce(nullif(trim(p_phone), ''), p.phone),
+        updated_at = now()
+      where p.id = v_row.id
+      returning * into v_row;
+      return v_row;
+    end if;
+  end if;
+
+  v_no := public.patient_next_no(p_clinic, v_digits);
+  v_uhid := public.patient_next_uhid(p_clinic);
+
+  insert into public.patients (clinic_id, uhid, phone_digits, patient_no, name, age, gender,
+                               phone, address, abha_id, guardian_name, guardian_relation, guardian_phone)
+  values (p_clinic, v_uhid, v_digits, v_no, coalesce(trim(p_name), ''), coalesce(trim(p_age), ''),
+          coalesce(trim(p_gender), ''), coalesce(trim(p_phone), ''), coalesce(trim(p_address), ''),
+          coalesce(trim(p_abha), ''), coalesce(trim(p_guardian_name), ''),
+          coalesce(trim(p_guardian_relation), ''), coalesce(trim(p_guardian_phone), ''))
+  returning * into v_row;
+  return v_row;
+end $$;
+
+create or replace function public.search_patients(p_clinic uuid, p_term text, p_limit integer default 8)
+returns setof public.patients language sql stable security definer set search_path = public, pg_temp
+as $$
+  select p.* from public.patients p
+   where public.is_clinic_member(p_clinic)
+     and p.clinic_id = p_clinic
+     and coalesce(trim(p_term), '') <> ''
+     and (p.phone_digits like '%' || regexp_replace(p_term, '\D', '', 'g') || '%'
+          or lower(p.name) like '%' || lower(trim(p_term)) || '%'
+          or upper(p.uhid) = upper(trim(p_term)))
+   order by p.updated_at desc
+   limit greatest(1, least(coalesce(p_limit, 8), 25));
+$$;
+
 create or replace function public.register_visit(
   p_clinic uuid, p_doctor uuid, p_patient text, p_phone text,
   p_age text default '-', p_gender text default '', p_slot text default 'Walk-in',
   p_address text default '', p_abha text default '',
   p_guardian_name text default '', p_guardian_relation text default '',
-  p_guardian_phone text default '', p_guardian_id_seen boolean default false)
+  p_guardian_phone text default '', p_guardian_id_seen boolean default false,
+  p_patient_id uuid default null, p_patient_no integer default null)
 returns public.visits
 language plpgsql security definer set search_path = public, pg_temp
 as $$
@@ -203,18 +347,19 @@ begin
       from public.visits v
      where v.clinic_id = p_clinic and v.doctor_id = p_doctor and v.visit_date = v_date;
     begin
-      insert into public.visits (clinic_id, doctor_id, token, patient_name, phone, age, gender, slot, address, abha_id, guardian_name, guardian_relation, guardian_phone, guardian_id_seen, status, fee, payment_mode, paid, visit_date)
+      insert into public.visits (clinic_id, doctor_id, token, patient_name, phone, age, gender, slot,
+                                 address, abha_id, guardian_name, guardian_relation, guardian_phone,
+                                 guardian_id_seen, patient_id, patient_no, status, fee, payment_mode,
+                                 paid, visit_date)
       values (p_clinic, p_doctor, v_token, trim(p_patient), trim(p_phone),
               coalesce(nullif(trim(p_age), ''), '-'),
               -- No default: an unrecorded gender stays empty rather than becoming 'M'.
               nullif(trim(p_gender), ''),
               coalesce(nullif(trim(p_slot), ''), 'Walk-in'),
-              coalesce(trim(p_address), ''),
-              coalesce(trim(p_abha), ''),
-              coalesce(trim(p_guardian_name), ''),
-              coalesce(trim(p_guardian_relation), ''),
-              coalesce(trim(p_guardian_phone), ''),
-              coalesce(p_guardian_id_seen, false),
+              coalesce(trim(p_address), ''), coalesce(trim(p_abha), ''),
+              coalesce(trim(p_guardian_name), ''), coalesce(trim(p_guardian_relation), ''),
+              coalesce(trim(p_guardian_phone), ''), coalesce(p_guardian_id_seen, false),
+              p_patient_id, p_patient_no,
               'waiting', v_fee, 'Pending', false, v_date)
       returning * into v_row;
       return v_row;
@@ -256,12 +401,16 @@ language sql stable security definer set search_path = public, auth, pg_temp as 
 $$;
 
 revoke all on function public.create_clinic_for_current_user(text, text, text) from public;
-revoke all on function public.register_visit(uuid, uuid, text, text, text, text, text, text, text) from public;
+revoke all on function public.register_visit(uuid, uuid, text, text, text, text, text, text, text, text, text, text, boolean, uuid, integer) from public;
+revoke all on function public.ensure_patient(uuid, text, text, text, text, text, text, text, text, text, boolean) from public;
+revoke all on function public.search_patients(uuid, text, integer) from public;
 revoke all on function public.add_clinic_member_by_email(uuid, text, text) from public;
 revoke all on function public.list_clinic_members(uuid) from public;
 
 grant execute on function public.create_clinic_for_current_user(text, text, text) to authenticated;
-grant execute on function public.register_visit(uuid, uuid, text, text, text, text, text, text, text) to authenticated;
+grant execute on function public.register_visit(uuid, uuid, text, text, text, text, text, text, text, text, text, text, boolean, uuid, integer) to authenticated;
+grant execute on function public.ensure_patient(uuid, text, text, text, text, text, text, text, text, text, boolean) to authenticated;
+grant execute on function public.search_patients(uuid, text, integer) to authenticated;
 grant execute on function public.add_clinic_member_by_email(uuid, text, text) to authenticated;
 grant execute on function public.list_clinic_members(uuid) to authenticated;
 

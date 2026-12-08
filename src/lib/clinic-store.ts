@@ -64,6 +64,8 @@ export type VisitRow = {
   guardian_phone: string | null;
   /** True when the desk verified the guardian's identity. */
   guardian_id_seen: boolean | null;
+  patient_id: string | null;
+  patient_no: number | null;
   notes: string | null;
   /** Subjective: why they came in. */
   chief_complaint: string | null;
@@ -79,6 +81,27 @@ export type VisitRow = {
   visit_date: string | null;
   created_at: string | null;
   updated_at: string | null;
+};
+
+export type PatientRow = {
+  id: string;
+  clinic_id: string;
+  /** Permanent clinic-issued number, e.g. GH-0001. */
+  uhid: string;
+  phone_digits: string;
+  /** 1 = the phone owner, 2 = spouse, 3 = child … */
+  patient_no: number;
+  name: string;
+  age: string;
+  gender: string;
+  phone: string;
+  address: string;
+  abha_id: string;
+  guardian_name: string;
+  guardian_relation: string;
+  guardian_phone: string;
+  created_at: string;
+  updated_at: string;
 };
 
 export type Session = {
@@ -123,7 +146,10 @@ export function todayISO(): string {
 }
 
 const VISIT_COLUMNS =
-  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,address,abha_id,guardian_name,guardian_relation,guardian_phone,guardian_id_seen,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
+  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,address,abha_id,guardian_name,guardian_relation,guardian_phone,guardian_id_seen,patient_id,patient_no,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
+
+const PATIENT_COLUMNS =
+  'id,clinic_id,uhid,phone_digits,patient_no,name,age,gender,phone,address,abha_id,guardian_name,guardian_relation,guardian_phone,created_at,updated_at';
 
 const DOCTOR_COLUMNS =
   'id,clinic_id,name,specialty,qualification,council,reg_no,email,phone,member_user_id,fee,color,active,created_at,updated_at';
@@ -215,6 +241,31 @@ export type ClinicStore = {
   removeDoctor(id: string): Promise<{ error?: string }>;
 
   loadVisits(clinicId: string, date?: string): Promise<VisitRow[]>;
+  /** All visits ever recorded for one patient, newest first. */
+  loadPatientVisits(patientId: string): Promise<VisitRow[]>;
+  /**
+   * Resolve the person behind a phone number, creating them on first sight.
+   * `newPatient` forces a new household number on a shared phone (spouse, child).
+   */
+  ensurePatient(
+    clinicId: string,
+    input: {
+      name: string;
+      phone: string;
+      age?: string;
+      gender?: string;
+      address?: string;
+      abhaId?: string;
+      guardianName?: string;
+      guardianRelation?: string;
+      guardianPhone?: string;
+      newPatient?: boolean;
+    }
+  ): Promise<{ patient?: PatientRow; error?: string }>;
+  /** Name, phone or UHID search inside one clinic. */
+  searchPatients(clinicId: string, term: string): Promise<PatientRow[]>;
+  /** Every patient of the clinic, most recently seen first (capped). */
+  listPatients(clinicId: string): Promise<PatientRow[]>;
   createVisit(
     clinicId: string,
     input: {
@@ -238,6 +289,8 @@ export type ClinicStore = {
       guardianRelation?: string;
       guardianPhone?: string;
       guardianIdSeen?: boolean;
+      patientId?: string;
+      patientNo?: number;
     }
   ): Promise<{ error?: string; visit?: VisitRow }>;
   updateVisit(id: string, patch: Record<string, unknown>): Promise<{ error?: string }>;
@@ -555,6 +608,67 @@ export function createClinicStore(): ClinicStore | null {
       return (data ?? []) as VisitRow[];
     },
 
+    async loadPatientVisits(patientId) {
+      const { data, error } = await db
+        .from('visits')
+        .select(VISIT_COLUMNS)
+        .eq('patient_id', patientId)
+        .order('visit_date', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (error) {
+        console.error('[clinicos] loadPatientVisits', error.message);
+        return [];
+      }
+      return (data ?? []) as VisitRow[];
+    },
+
+    async ensurePatient(clinicId, input) {
+      const { data, error } = await db.rpc('ensure_patient', {
+        p_clinic: clinicId,
+        p_name: input.name,
+        p_phone: input.phone,
+        p_age: input.age ?? '',
+        p_gender: input.gender ?? '',
+        p_address: input.address ?? '',
+        p_abha: input.abhaId ?? '',
+        p_guardian_name: input.guardianName ?? '',
+        p_guardian_relation: input.guardianRelation ?? '',
+        p_guardian_phone: input.guardianPhone ?? '',
+        p_new_patient: input.newPatient ?? false,
+      });
+      if (error) return { error: friendlyDbError(error.message) };
+      // The RPC returns null when there is no phone number to match on.
+      return data ? { patient: data as PatientRow } : {};
+    },
+
+    async searchPatients(clinicId, term) {
+      if (!term.trim()) return [];
+      const { data, error } = await db.rpc('search_patients', {
+        p_clinic: clinicId,
+        p_term: term,
+        p_limit: 8,
+      });
+      if (error) {
+        console.error('[clinicos] searchPatients', error.message);
+        return [];
+      }
+      return (data ?? []) as PatientRow[];
+    },
+
+    async listPatients(clinicId) {
+      const { data, error } = await db
+        .from('patients')
+        .select(PATIENT_COLUMNS)
+        .eq('clinic_id', clinicId)
+        .order('updated_at', { ascending: false })
+        .limit(500);
+      if (error) {
+        console.error('[clinicos] listPatients', error.message);
+        return [];
+      }
+      return (data ?? []) as PatientRow[];
+    },
+
     async createVisit(clinicId, input) {
       // Token numbers are allocated server-side to stay unique across devices.
       const { data, error } = await db.rpc('register_visit', {
@@ -571,6 +685,8 @@ export function createClinicStore(): ClinicStore | null {
         p_guardian_relation: input.guardianRelation ?? '',
         p_guardian_phone: input.guardianPhone ?? '',
         p_guardian_id_seen: input.guardianIdSeen ?? false,
+        p_patient_id: input.patientId ?? null,
+        p_patient_no: input.patientNo ?? null,
       });
       if (error) return { error: friendlyDbError(error.message) };
 
