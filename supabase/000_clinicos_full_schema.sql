@@ -62,6 +62,10 @@ create table if not exists public.visits (
   spo2 text default '',
   address text not null default '',
   abha_id text not null default '',
+  guardian_name text not null default '',
+  guardian_relation text not null default '',
+  guardian_phone text not null default '',
+  guardian_id_seen boolean not null default false,
   notes text default '',
   -- SOAP: Subjective (complaint) -> Objective (vitals) -> Assessment (diagnosis)
   -- -> Plan (rx, labs, follow-up). Allergies is its own column because a blank
@@ -173,7 +177,9 @@ end $$;
 create or replace function public.register_visit(
   p_clinic uuid, p_doctor uuid, p_patient text, p_phone text,
   p_age text default '-', p_gender text default '', p_slot text default 'Walk-in',
-  p_address text default '', p_abha text default '')
+  p_address text default '', p_abha text default '',
+  p_guardian_name text default '', p_guardian_relation text default '',
+  p_guardian_phone text default '', p_guardian_id_seen boolean default false)
 returns public.visits
 language plpgsql security definer set search_path = public, pg_temp
 as $$
@@ -197,7 +203,7 @@ begin
       from public.visits v
      where v.clinic_id = p_clinic and v.doctor_id = p_doctor and v.visit_date = v_date;
     begin
-      insert into public.visits (clinic_id, doctor_id, token, patient_name, phone, age, gender, slot, address, abha_id, status, fee, payment_mode, paid, visit_date)
+      insert into public.visits (clinic_id, doctor_id, token, patient_name, phone, age, gender, slot, address, abha_id, guardian_name, guardian_relation, guardian_phone, guardian_id_seen, status, fee, payment_mode, paid, visit_date)
       values (p_clinic, p_doctor, v_token, trim(p_patient), trim(p_phone),
               coalesce(nullif(trim(p_age), ''), '-'),
               -- No default: an unrecorded gender stays empty rather than becoming 'M'.
@@ -205,6 +211,10 @@ begin
               coalesce(nullif(trim(p_slot), ''), 'Walk-in'),
               coalesce(trim(p_address), ''),
               coalesce(trim(p_abha), ''),
+              coalesce(trim(p_guardian_name), ''),
+              coalesce(trim(p_guardian_relation), ''),
+              coalesce(trim(p_guardian_phone), ''),
+              coalesce(p_guardian_id_seen, false),
               'waiting', v_fee, 'Pending', false, v_date)
       returning * into v_row;
       return v_row;
@@ -246,12 +256,12 @@ language sql stable security definer set search_path = public, auth, pg_temp as 
 $$;
 
 revoke all on function public.create_clinic_for_current_user(text, text, text) from public;
-revoke all on function public.register_visit(uuid, uuid, text, text, text, text, text) from public;
+revoke all on function public.register_visit(uuid, uuid, text, text, text, text, text, text, text) from public;
 revoke all on function public.add_clinic_member_by_email(uuid, text, text) from public;
 revoke all on function public.list_clinic_members(uuid) from public;
 
 grant execute on function public.create_clinic_for_current_user(text, text, text) to authenticated;
-grant execute on function public.register_visit(uuid, uuid, text, text, text, text, text) to authenticated;
+grant execute on function public.register_visit(uuid, uuid, text, text, text, text, text, text, text) to authenticated;
 grant execute on function public.add_clinic_member_by_email(uuid, text, text) to authenticated;
 grant execute on function public.list_clinic_members(uuid) to authenticated;
 

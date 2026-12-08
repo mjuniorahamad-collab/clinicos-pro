@@ -61,6 +61,36 @@ const genderLabel = (g: string) => GENDER_LABEL[g] ?? 'Not recorded';
 /** Short form inside "32y/M" style chips. */
 const genderShort = (g: string) => (GENDER_LABEL[g] ? g : '—');
 
+/**
+ * A patient under 18 cannot consent for themselves in India (Indian Majority
+ * Act, 1875). IMC Professional Conduct Regulations 2002 clause 7.16 wants the
+ * parent's or guardian's written consent before a procedure on a minor, and the
+ * NMC Telemedicine Guidelines (2020) require the accompanying adult to be
+ * identified *and documented*. So the guardian is recorded on the token.
+ *
+ * Under 12 the child cannot consent to anything; 12–17 may consent to an
+ * examination but not a procedure. Both are treated as "minor" for the desk,
+ * because in both cases an adult has to be named. Age is typed as text, so a
+ * value that is not a number returns null and no guardian prompt is invented.
+ */
+const minorBand = (age: string): 'under12' | 'teen' | null => {
+  const n = Number.parseInt(String(age).trim(), 10);
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (n < 12) return 'under12';
+  if (n < 18) return 'teen';
+  return null;
+};
+
+const GUARDIAN_RELATIONS = [
+  'Mother',
+  'Father',
+  'Legal guardian',
+  'Adult sibling',
+  'Grandparent',
+  'Relative',
+  'Other adult',
+];
+
 interface Visit {
   id: string;
   token: number;
@@ -83,6 +113,12 @@ interface Visit {
   address: string;
   /** ABHA (Ayushman Bharat Health Account) number, optional. */
   abhaId: string;
+  /** Parent / adult companion of a patient under 18. */
+  guardianName: string;
+  guardianRelation: string;
+  guardianPhone: string;
+  /** True when the desk verified the guardian's identity. */
+  guardianIdSeen: boolean;
   notes: string;
   /** Subjective: why they came in. */
   complaint: string;
@@ -164,7 +200,9 @@ export default function ClinicOSPro() {
     // female patient as male when the receptionist does not look at the field.
     name: '', phone: '', age: '', gender: '' as '' | 'M' | 'F' | 'O',
     doctorId: '', slot: 'Walk-in', paymentMode: 'Cash' as 'Cash' | 'UPI', paid: true,
-    bp: '', temp: '', weight: '', spo2: '', address: '', abhaId: '', notes: ''
+    bp: '', temp: '', weight: '', spo2: '', address: '', abhaId: '',
+    guardianName: '', guardianRelation: 'Mother', guardianPhone: '', guardianIdSeen: false,
+    notes: ''
   });
   const [rxInput, setRxInput] = useState({ medicine: '', dosage: '1-0-1', days: '5 days' });
   const [newExpense, setNewExpense] = useState({ title: '', amount: '', category: 'Clinic' });
@@ -216,6 +254,10 @@ export default function ClinicOSPro() {
     spo2: v.spo2 ?? '',
     address: v.address ?? '',
     abhaId: v.abha_id ?? '',
+    guardianName: v.guardian_name ?? '',
+    guardianRelation: v.guardian_relation ?? '',
+    guardianPhone: v.guardian_phone ?? '',
+    guardianIdSeen: Boolean(v.guardian_id_seen),
     notes: v.notes ?? '',
     complaint: v.chief_complaint ?? '',
     diagnosis: v.diagnosis ?? '',
@@ -394,6 +436,10 @@ export default function ClinicOSPro() {
       spo2: newVisit.spo2,
       address: newVisit.address,
       abhaId: newVisit.abhaId,
+      guardianName: newVisit.guardianName,
+      guardianRelation: newVisit.guardianRelation,
+      guardianPhone: newVisit.guardianPhone,
+      guardianIdSeen: newVisit.guardianIdSeen,
       notes: newVisit.notes,
     });
     if (error) {
@@ -406,7 +452,9 @@ export default function ClinicOSPro() {
       doctorId: bookingDoctorId() ?? '',
       slot: 'Walk-in',
       paymentMode: 'Cash', paid: true, bp: '', temp: '', weight: '', spo2: '',
-      address: '', abhaId: '', notes: ''
+      address: '', abhaId: '',
+      guardianName: '', guardianRelation: 'Mother', guardianPhone: '', guardianIdSeen: false,
+      notes: ''
     });
     setShowAddModal(false);
   };
@@ -436,6 +484,10 @@ export default function ClinicOSPro() {
     if (updates.spo2 !== undefined) patch.spo2 = updates.spo2;
     if (updates.address !== undefined) patch.address = updates.address;
     if (updates.abhaId !== undefined) patch.abha_id = updates.abhaId;
+    if (updates.guardianName !== undefined) patch.guardian_name = updates.guardianName;
+    if (updates.guardianRelation !== undefined) patch.guardian_relation = updates.guardianRelation;
+    if (updates.guardianPhone !== undefined) patch.guardian_phone = updates.guardianPhone;
+    if (updates.guardianIdSeen !== undefined) patch.guardian_id_seen = updates.guardianIdSeen;
     if (updates.notes !== undefined) patch.notes = updates.notes;
     if (updates.complaint !== undefined) patch.chief_complaint = updates.complaint;
     if (updates.diagnosis !== undefined) patch.diagnosis = updates.diagnosis;
@@ -590,6 +642,23 @@ export default function ClinicOSPro() {
   const activeDoc = doctors.find(d => d.id === role);
 
   /**
+   * Which patients this account is actually answerable for. An owner sees the
+   * whole clinic, so their own OPD list must be narrowed to the doctors whose
+   * desk they run — otherwise "my patients" means "everybody".
+   */
+  const myOwnVisitIds = actingRole === 'owner'
+    ? undefined
+    : new Set(visits.filter(v => v.doctorId === actingRole).map(v => v.id));
+  /** Minors still waiting without a recorded guardian — a consent risk, not an error. */
+  const minorsWithoutGuardian = visits.filter(
+    v =>
+      (!myOwnVisitIds || myOwnVisitIds.has(v.id)) &&
+      minorBand(v.age) !== null &&
+      !v.guardianName.trim() &&
+      v.status !== 'completed'
+  );
+
+  /**
    * The doctor a new token should be booked under.
    *
    * `actingRole` can be 'reception' — a front-desk mode, not a doctor. Sending it
@@ -726,6 +795,15 @@ export default function ClinicOSPro() {
             <span><strong>Token:</strong> #{selectedVisit.token}</span>
             <span><strong>Date:</strong> {new Date().toLocaleDateString('en-IN')}</span>
           </div>
+          {minorBand(selectedVisit.age) && (
+            <div className="text-sm mb-4 bg-slate-100 p-3 rounded">
+              <strong>Guardian:</strong>{' '}
+              {selectedVisit.guardianName
+                ? `${selectedVisit.guardianName} (${selectedVisit.guardianRelation || 'relationship not recorded'})${selectedVisit.guardianPhone ? ` · ${selectedVisit.guardianPhone}` : ''}`
+                : 'not recorded — a minor needs a parent or guardian to consent'}
+              {selectedVisit.guardianIdSeen ? ' · ID checked' : ''}
+            </div>
+          )}
           {(selectedVisit.complaint || selectedVisit.diagnosis || selectedVisit.allergies) && (
             <div className="text-sm mb-4 space-y-1 border-b pb-3">
               {selectedVisit.complaint && (
@@ -1184,6 +1262,26 @@ export default function ClinicOSPro() {
             </div>
           )}
 
+          {/* Safeguarding, stated without blocking anyone: a waiting minor with no
+              named adult is a consent risk the whole team should see. */}
+          {minorsWithoutGuardian.length > 0 && activeTab !== 'queue' && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-semibold text-amber-900 flex items-start gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  {minorsWithoutGuardian.length} patient{minorsWithoutGuardian.length > 1 ? 's' : ''} under 18
+                  waiting without a recorded guardian.
+                </span>
+              </p>
+              <button
+                onClick={() => setActiveTab('queue')}
+                className="shrink-0 px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold"
+              >
+                Review in queue
+              </button>
+            </div>
+          )}
+
           {activeTab === 'dashboard' && ownerView && !selfDoctor && (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
@@ -1357,6 +1455,31 @@ export default function ClinicOSPro() {
                               ? `Allergies: ${selectedVisit.allergies}`
                               : `Allergy: ${selectedVisit.allergies} — check before prescribing.`}
                         </div>
+
+                        {/* A minor cannot consent. The doctor must be able to see at a
+                            glance who is answerable for this patient, and whether the
+                            desk actually recorded that person. */}
+                        {minorBand(selectedVisit.age) && (
+                          <div className={`mt-2 rounded-xl px-3 py-2 text-xs font-semibold border ${
+                            selectedVisit.guardianName
+                              ? 'bg-slate-50 text-slate-700 border-slate-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}>
+                            {selectedVisit.guardianName ? (
+                              <span>
+                                Minor · guardian {selectedVisit.guardianName}
+                                {selectedVisit.guardianRelation ? ` (${selectedVisit.guardianRelation})` : ''}
+                                {selectedVisit.guardianPhone ? ` · ${selectedVisit.guardianPhone}` : ''}
+                                {selectedVisit.guardianIdSeen ? ' · ID checked' : ' · ID not checked'}
+                              </span>
+                            ) : (
+                              <span>
+                                Patient is {selectedVisit.age} — guardian not recorded. Obtain consent from a
+                                parent or legal guardian before prescribing or doing any procedure.
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="p-5 space-y-5">
@@ -2376,6 +2499,59 @@ export default function ClinicOSPro() {
                   ))}
                 </div>
               </div>
+              {/* Under 18 the child cannot consent: name the adult who is
+                  responsible and record whether their ID was checked. */}
+              {(() => {
+                const band = minorBand(newVisit.age);
+                if (!band) return null;
+                const missing = !newVisit.guardianName.trim();
+                return (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
+                    <p className="text-[11px] font-semibold text-amber-900 flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        {band === 'under12'
+                          ? 'Under 12 — the child cannot consent. A parent or legal guardian must consent.'
+                          : '12 to 17 — they may consent to an examination, but not to a procedure.'}
+                        {' '}Record the accompanying adult (NMC telemedicine §1.6).
+                      </span>
+                    </p>
+                    <input
+                      type="text"
+                      placeholder="Guardian name"
+                      value={newVisit.guardianName}
+                      onChange={e => setNewVisit({ ...newVisit, guardianName: e.target.value })}
+                      className={`w-full px-3 py-2 border rounded-xl text-sm bg-white ${
+                        missing ? 'border-amber-400' : 'border-slate-200'
+                      }`}
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={newVisit.guardianRelation}
+                        onChange={e => setNewVisit({ ...newVisit, guardianRelation: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                      >
+                        {GUARDIAN_RELATIONS.map(r => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                      <input
+                        type="tel"
+                        placeholder="Guardian phone"
+                        value={newVisit.guardianPhone}
+                        onChange={e => setNewVisit({ ...newVisit, guardianPhone: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-medium text-amber-900">
+                      <input
+                        type="checkbox"
+                        checked={newVisit.guardianIdSeen}
+                        onChange={e => setNewVisit({ ...newVisit, guardianIdSeen: e.target.checked })}
+                      />
+                      Guardian&apos;s ID checked at the desk
+                    </label>
+                  </div>
+                );
+              })()}
               <input type="text" placeholder="Address (optional)" value={newVisit.address} onChange={e => setNewVisit({ ...newVisit, address: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               <input type="text" inputMode="numeric" placeholder="ABHA number (optional)" value={newVisit.abhaId} onChange={e => setNewVisit({ ...newVisit, abhaId: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               <div className="grid grid-cols-2 gap-2">
@@ -2414,6 +2590,16 @@ export default function ClinicOSPro() {
                   </select>
                 )}
               </div>
+              {(() => {
+                const band = minorBand(newVisit.age);
+                if (!band || newVisit.guardianName.trim()) return null;
+                return (
+                  <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    This patient is a minor and no guardian is named. The token can still be saved — but
+                    consent has to come from a parent or legal guardian.
+                  </p>
+                );
+              })()}
               <div className="flex justify-end gap-2 pt-3">
                 <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
                 <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700">Add Token</button>
