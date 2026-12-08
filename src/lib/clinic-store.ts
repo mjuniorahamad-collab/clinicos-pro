@@ -58,6 +58,12 @@ export type VisitRow = {
   address: string | null;
   /** ABHA (Ayushman Bharat Health Account) number, optional. */
   abha_id: string | null;
+  /** Parent / adult companion of a patient under 18. */
+  guardian_name: string | null;
+  guardian_relation: string | null;
+  guardian_phone: string | null;
+  /** True when the desk verified the guardian's identity. */
+  guardian_id_seen: boolean | null;
   notes: string | null;
   /** Subjective: why they came in. */
   chief_complaint: string | null;
@@ -117,7 +123,7 @@ export function todayISO(): string {
 }
 
 const VISIT_COLUMNS =
-  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,address,abha_id,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
+  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,address,abha_id,guardian_name,guardian_relation,guardian_phone,guardian_id_seen,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
 
 const DOCTOR_COLUMNS =
   'id,clinic_id,name,specialty,qualification,council,reg_no,email,phone,member_user_id,fee,color,active,created_at,updated_at';
@@ -228,6 +234,10 @@ export type ClinicStore = {
       notes: string;
       address?: string;
       abhaId?: string;
+      guardianName?: string;
+      guardianRelation?: string;
+      guardianPhone?: string;
+      guardianIdSeen?: boolean;
     }
   ): Promise<{ error?: string; visit?: VisitRow }>;
   updateVisit(id: string, patch: Record<string, unknown>): Promise<{ error?: string }>;
@@ -557,6 +567,10 @@ export function createClinicStore(): ClinicStore | null {
         p_slot: input.slot,
         p_address: input.address ?? '',
         p_abha: input.abhaId ?? '',
+        p_guardian_name: input.guardianName ?? '',
+        p_guardian_relation: input.guardianRelation ?? '',
+        p_guardian_phone: input.guardianPhone ?? '',
+        p_guardian_id_seen: input.guardianIdSeen ?? false,
       });
       if (error) return { error: friendlyDbError(error.message) };
 
@@ -570,6 +584,10 @@ export function createClinicStore(): ClinicStore | null {
         if (input[key]) patch[key] = input[key];
       }
       if (input.abhaId) patch.abha_id = input.abhaId;
+      if (input.guardianName) patch.guardian_name = input.guardianName;
+      if (input.guardianRelation) patch.guardian_relation = input.guardianRelation;
+      if (input.guardianPhone) patch.guardian_phone = input.guardianPhone;
+      if (input.guardianIdSeen) patch.guardian_id_seen = input.guardianIdSeen;
       if (Object.keys(patch).length) await db.from('visits').update(patch).eq('id', visit.id);
 
       return { visit: { ...visit, ...patch } as VisitRow };
