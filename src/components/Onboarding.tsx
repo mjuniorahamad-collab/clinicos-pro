@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Building2, LogOut, RefreshCw } from 'lucide-react';
+import { Building2, LogOut, RefreshCw, Stethoscope } from 'lucide-react';
 import type { ClinicStore } from '@/lib/clinic-store';
+import { COUNCILS, regNoPlaceholder } from '@/lib/councils';
 
 export default function Onboarding({
   store,
@@ -19,6 +20,16 @@ export default function Onboarding({
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
   const [reviewUrl, setReviewUrl] = useState('');
+  // Most clinics that sign up are one doctor working alone. Asking for the
+  // prescriber details here means they never have to go to "Doctors & Staff"
+  // and add themselves before their first token.
+  const [isDoctor, setIsDoctor] = useState(true);
+  const [doctorName, setDoctorName] = useState('');
+  const [qualification, setQualification] = useState('');
+  const [council, setCouncil] = useState(COUNCILS[0]);
+  const [regNo, setRegNo] = useState('');
+  const [specialty, setSpecialty] = useState('General OPD');
+  const [fee, setFee] = useState('300');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<string | null>(null);
@@ -31,12 +42,41 @@ export default function Onboarding({
     setCreated(null);
 
     const { error, clinicId } = await store.createClinic({ name, address, phone, reviewUrl });
-    setBusy(false);
 
     if (error) {
+      setBusy(false);
       setError(error);
       return;
     }
+
+    // The clinic must exist before a doctor row can point at it. A failure here
+    // is reported but does not undo the clinic: the dashboard has a card that
+    // adds the same record later.
+    if (clinicId && isDoctor) {
+      const parsedFee = Number(fee);
+      const { error: docError } = await store.addDoctor(clinicId, {
+        name: doctorName.trim() || 'Doctor',
+        specialty: specialty.trim() || 'General OPD',
+        qualification: qualification.trim(),
+        regNo: regNo.trim(),
+        council,
+        // The login email is the doctor's email, so signing in later opens their
+        // own desk instead of the front desk.
+        email,
+        phone,
+        fee: Number.isFinite(parsedFee) ? Math.max(0, Math.round(parsedFee)) : 300,
+      });
+      if (docError) {
+        setBusy(false);
+        setError(
+          `Clinic created, but the doctor record could not be saved (${docError}). Add yourself under Doctors & Staff.`
+        );
+        await onDone();
+        return;
+      }
+    }
+
+    setBusy(false);
 
     setCreated(clinicId ?? 'ok');
     await onDone();
@@ -84,7 +124,7 @@ export default function Onboarding({
             <div>
               <h1 className="font-bold">Set up your clinic</h1>
               <p className="text-xs text-slate-300">
-                You will be the owner. You can give reception and doctors their own access later.
+                You will be the owner. Reception and other doctors can be added later.
               </p>
             </div>
           </div>
@@ -122,6 +162,87 @@ export default function Onboarding({
               className={inputCls}
             />
           </Field>
+
+          <div className="rounded-xl border border-white/15 bg-white/5 p-3 space-y-3">
+            <label className="flex items-start gap-2 text-sm text-white">
+              <input
+                type="checkbox"
+                checked={isDoctor}
+                onChange={(e) => setIsDoctor(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span className="flex items-center gap-1.5">
+                <Stethoscope className="h-4 w-4 text-emerald-300" />
+                <span>
+                  I am the doctor here
+                  <span className="block text-[11px] font-normal text-slate-300">
+                    One-person clinic? This makes you the prescriber, so tokens and consultations
+                    both work from your own dashboard. Uncheck if another doctor will join.
+                  </span>
+                </span>
+              </span>
+            </label>
+
+            {isDoctor && (
+              <div className="space-y-2">
+                <Field label="Your name (as printed on the prescription)">
+                  <input
+                    value={doctorName}
+                    onChange={(e) => setDoctorName(e.target.value)}
+                    placeholder="Dr. Mubeen Ahmad"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Qualifications">
+                  <input
+                    value={qualification}
+                    onChange={(e) => setQualification(e.target.value)}
+                    placeholder="MBBS, MD (General Medicine)"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="State Medical Council">
+                  <select
+                    value={council}
+                    onChange={(e) => setCouncil(e.target.value)}
+                    className={inputCls}
+                  >
+                    {COUNCILS.map((c) => (
+                      <option key={c} value={c} className="text-slate-900">
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Registration number">
+                    <input
+                      value={regNo}
+                      onChange={(e) => setRegNo(e.target.value)}
+                      placeholder={regNoPlaceholder(council)}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="OPD fee (₹)">
+                    <input
+                      type="number"
+                      value={fee}
+                      onChange={(e) => setFee(e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+                </div>
+                <Field label="Specialty">
+                  <input
+                    value={specialty}
+                    onChange={(e) => setSpecialty(e.target.value)}
+                    placeholder="General Physician"
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+            )}
+          </div>
 
           {error && (
             <p className="rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-sm text-rose-100">

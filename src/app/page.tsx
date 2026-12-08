@@ -13,6 +13,7 @@ import { useClinicData } from '../lib/useClinicData';
 import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type VisitRow } from '../lib/clinic-store';
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
+import { COUNCILS, regNoPlaceholder } from '@/lib/councils';
 import PasswordRecovery from '../components/PasswordRecovery';
 import LinkProblem from '../components/LinkProblem';
 import SetPassword from '../components/SetPassword';
@@ -29,66 +30,6 @@ import SetPasswordGate from '../components/SetPasswordGate';
  * can act on.
  */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const COUNCILS = [
-  'Andhra Pradesh Medical Council',
-  'Arunachal Pradesh Medical Council',
-  'Assam Medical Council',
-  'Bihar Medical Council',
-  'Chhattisgarh Medical Council',
-  'Delhi Medical Council',
-  'Goa Medical Council',
-  'Gujarat Medical Council',
-  'Haryana Medical Council',
-  'Himachal Pradesh Medical Council',
-  'Jammu & Kashmir Medical Council',
-  'Jharkhand Medical Council',
-  'Karnataka Medical Council',
-  'Kerala Medical Council',
-  'Madhya Pradesh Medical Council',
-  'Maharashtra Medical Council',
-  'Manipur Medical Council',
-  'Meghalaya Medical Council',
-  'Mizoram Medical Council',
-  'Nagaland Medical Council',
-  'Odisha Medical Council',
-  'Puducherry Medical Council',
-  'Punjab Medical Council',
-  'Rajasthan Medical Council',
-  'Sikkim Medical Council',
-  'Tamil Nadu Medical Council',
-  'Telangana State Medical Council',
-  'Tripura Medical Council',
-  'Uttar Pradesh Medical Council',
-  'Uttarakhand Medical Council',
-  'West Bengal Medical Council',
-  'Dental Council of India',
-  'National Medical Commission (NMC)',
-  'Other / not listed',
-];
-
-/**
- * Registration numbers are NOT one national format — each State Medical Council
- * issues its own, and the shape differs (DMC/R/12345, G-12345, 12345, HN1234…).
- * The example placeholder therefore follows the selected council instead of
- * pretending there is a single format.
- */
-const REG_NO_EXAMPLE: Record<string, string> = {
-  'Andhra Pradesh Medical Council': 'APMC/FMR/123456',
-  'Delhi Medical Council': 'DMC/R/12345',
-  'Gujarat Medical Council': 'G-12345',
-  'Haryana Medical Council': 'HN1234',
-  'Himachal Pradesh Medical Council': '1234/13',
-  'Jharkhand Medical Council': 'JMC/1234',
-  'Maharashtra Medical Council': '2016/03/1234',
-  'Nagaland Medical Council': 'NMC/R-15/01234',
-  'Rajasthan Medical Council': 'RMC-12345',
-  'Sikkim Medical Council': 'SMC/1234',
-  'Telangana State Medical Council': 'TSMC/FMR/12345',
-};
-
-const regNoPlaceholder = (council: string) =>
-  REG_NO_EXAMPLE[council] ?? '12345';
 
 interface Doctor {
   id: string;
@@ -340,17 +281,38 @@ export default function ClinicOSPro() {
   const isOwner = Boolean(
     ownerEmail && (data.clinic?.ownerEmail ?? '').toLowerCase() === ownerEmail
   );
+  // A signed-in doctor lands on their own desk (their email is on the record).
+  const myDoctorDesk = doctors.find(d => d.email && d.email.toLowerCase() === ownerEmail);
+
   /**
-   * A doctor who has signed in should open their own desk, not the front desk.
-   * The doctor record carries the address they were invited on, so that is what
-   * identifies them. Derived rather than stored: no effect, no extra render.
+   * An owner who is also the only doctor runs a one-person clinic: no
+   * receptionist, no second doctor. They must not have to add themselves as a
+   * doctor, raise a token on the owner screen, then switch the role dropdown to
+   * a doctor desk to consult. The owner's screens already carry the full
+   * consult flow (history, vitals, diagnosis, prescription, print), so the
+   * owner desk is simply "front desk + doctor" — nothing to set up.
+   *
+   * With two or more doctors there is no way to guess which desk an owner wants
+   * a new patient at, so the switcher stays front desk until they choose.
    */
-  const myDesk = isOwner
-    ? undefined
-    : doctors.find(d => d.email && d.email.toLowerCase() === ownerEmail);
+  const soleDoctor = doctors.length === 1 ? doctors[0] : undefined;
+  // An owner keeps the owner desk by default; the dashboard card below hands
+  // them the consult screen for their own patients when they click one.
+  const myDesk = isOwner ? undefined : (myDoctorDesk ?? soleDoctor);
 
   const role = roleOverride ?? myDesk?.id ?? 'owner';
   const actingRole = role === 'owner' && !isOwner ? 'reception' : role;
+  /**
+   * An owner who has switched to a doctor desk still owns the clinic: billing,
+   * staff and settings must not vanish just because they are consulting. The
+   * database already permits it, so only the menu was hiding it.
+   */
+  const ownerView = actingRole === 'owner' || isOwner;
+  /**
+   * The doctor this owner is. Used to stamp their own doctor record when they
+   * are the only one, so a prescription carries a real signature.
+   */
+  const selfDoctor = isOwner ? (myDoctorDesk ?? soleDoctor) : undefined;
 
   /** Surface failures in-place; window.alert was blocking and easy to miss. */
   const notify = (error?: string) => {
@@ -373,7 +335,6 @@ export default function ClinicOSPro() {
 
   // The hook clears its own error on the next successful refresh, so dismiss
   // only has to hide the banner.
-
 
   // Keep the vitals draft in step with whatever visit is open.
   useEffect(() => {
@@ -858,7 +819,7 @@ export default function ClinicOSPro() {
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {navItems
-            .filter(item => !item.ownerOnly || actingRole === 'owner')
+            .filter(item => !item.ownerOnly || ownerView)
             .map(item => (
               <button
                 key={item.id}
@@ -1009,11 +970,14 @@ export default function ClinicOSPro() {
             <p className="text-xs text-slate-500">
               You are at the <strong>{actingRole === 'reception' ? 'Reception' : activeDoc?.name || 'Doctor'}</strong>
               desk — this dropdown only changes your view; access is enforced by the database.
+              {isOwner && (
+                <> Your billing, staff and settings stay available.</>
+              )}
             </p>
           )}
 
           {/* TAB 1: OWNER DASHBOARD */}
-          {activeTab === 'dashboard' && actingRole === 'owner' && (
+          {activeTab === 'dashboard' && ownerView && (
             <div className="space-y-6">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
@@ -1149,6 +1113,92 @@ export default function ClinicOSPro() {
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* SOLO OWNER: the whole day, on one screen.
+              A clinic with one doctor and no receptionist must not need the
+              owner to add themselves as a doctor, then switch desks. This card
+              raises the token and hands the same patient straight to the
+              consult screen below. */}
+          {activeTab === 'dashboard' && ownerView && selfDoctor && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <Stethoscope className="w-4 h-4 text-blue-600" /> My OPD today
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Every patient for {selfDoctor.name}. Add a token here and consult them straight
+                    away — no need to switch to a doctor desk.
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    setNewVisit(prev => ({ ...prev, doctorId: selfDoctor.id }));
+                    setShowAddModal(true);
+                  }}
+                  className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" /> New token
+                </button>
+              </div>
+
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                {visits.filter(v => v.doctorId === selfDoctor.id).slice(0, 5).map(v => (
+                  <button
+                    key={v.id}
+                    onClick={() => {
+                      setRoleOverride(selfDoctor.id);
+                      setActiveTab('queue');
+                      setSelectedVisit(v);
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-3 py-2 hover:bg-slate-50 text-left"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-7 h-7 shrink-0 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold grid place-items-center">
+                        #{v.token}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-slate-900 truncate">{v.name}</span>
+                        <span className="block text-[11px] text-slate-500 truncate">
+                          {v.age}y · {genderLabel(v.gender)} · {v.paid ? `Paid ₹${v.fee}` : `Unpaid ₹${v.fee}`}
+                        </span>
+                      </span>
+                    </span>
+                    <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      v.status === 'in_consultation' ? 'bg-blue-100 text-blue-700' :
+                      v.status === 'waiting' ? 'bg-amber-100 text-amber-700' :
+                      v.status === 'hold' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-700'
+                    }`}>
+                      {v.status === 'in_consultation' ? 'Inside' : v.status === 'waiting' ? 'Waiting' : v.status === 'hold' ? 'Hold' : 'Done'}
+                    </span>
+                  </button>
+                ))}
+                {visits.filter(v => v.doctorId === selfDoctor.id).length === 0 && (
+                  <p className="px-3 py-6 text-center text-xs text-slate-400">
+                    No patients yet today. Use “New token”.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'dashboard' && ownerView && !selfDoctor && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-slate-900 text-sm">Running this clinic alone?</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Add yourself once under Doctors &amp; Staff and your own OPD list appears here —
+                  token and consultation on one screen, no desk switching.
+                </p>
+              </div>
+              <button
+                onClick={() => setActiveTab('doctors')}
+                className="bg-slate-900 text-white px-4 py-2 rounded-xl text-xs font-semibold shrink-0"
+              >
+                Add me as the doctor
+              </button>
             </div>
           )}
 
@@ -1649,7 +1699,7 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 4: BILLING & HISAAB */}
-          {activeTab === 'billing' && actingRole === 'owner' && (
+          {activeTab === 'billing' && ownerView && (
             <div className="space-y-4">
               <div className="flex justify-between items-center">
                 <div className="flex gap-2">
@@ -1762,7 +1812,7 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 5: DOCTORS & STAFF */}
-          {activeTab === 'doctors' && actingRole === 'owner' && (
+          {activeTab === 'doctors' && ownerView && (
             <div className="grid md:grid-cols-2 gap-6">
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                 <h3 className="font-bold text-slate-900">Active Clinic Doctors</h3>
@@ -1844,6 +1894,10 @@ export default function ClinicOSPro() {
                               );
                               return;
                             }
+                            // The switcher may still be pointing at the desk that
+                            // was just deleted, which would hide every tab behind an
+                            // empty queue. Fall back to the owner desk.
+                            if (roleOverride === d.id) setRoleOverride(null);
                             await data.refresh();
                           }}
                           className="text-xs text-rose-600 hover:underline"
@@ -2148,7 +2202,7 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 6: CLINIC SETTINGS */}
-          {activeTab === 'settings' && actingRole === 'owner' && (
+          {activeTab === 'settings' && ownerView && (
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-xl space-y-4">
               <div className="flex items-center gap-2 font-bold text-slate-900"><Building2 className="w-5 h-5 text-blue-600" /> White-Label Clinic Profile</div>
               <div>
@@ -2210,7 +2264,7 @@ export default function ClinicOSPro() {
             </p>
           )}
 
-          {activeTab === 'settings' && actingRole === 'owner' && (
+          {activeTab === 'settings' && ownerView && (
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-xl space-y-4">
               <div className="flex items-center gap-2 font-bold text-slate-900">
                 <ShieldCheck className="w-5 h-5 text-emerald-600" /> Staff Access
@@ -2325,13 +2379,21 @@ export default function ClinicOSPro() {
               <input type="text" placeholder="Address (optional)" value={newVisit.address} onChange={e => setNewVisit({ ...newVisit, address: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               <input type="text" inputMode="numeric" placeholder="ABHA number (optional)" value={newVisit.abhaId} onChange={e => setNewVisit({ ...newVisit, abhaId: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={doctors.some(d => d.id === newVisit.doctorId) ? newVisit.doctorId : bookingDoctorId() ?? ''}
-                  onChange={e => setNewVisit({ ...newVisit, doctorId: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
-                >
-                  {doctors.map(d => <option key={d.id} value={d.id}>{d.name} (₹{d.fee})</option>)}
-                </select>
+                {/* One doctor means no choice to make; a dropdown with a single
+                    option is just a chance to pick wrong. */}
+                {doctors.length === 1 ? (
+                  <div className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50 text-slate-700 truncate">
+                    {doctors[0].name} (₹{doctors[0].fee})
+                  </div>
+                ) : (
+                  <select
+                    value={doctors.some(d => d.id === newVisit.doctorId) ? newVisit.doctorId : bookingDoctorId() ?? ''}
+                    onChange={e => setNewVisit({ ...newVisit, doctorId: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                  >
+                    {doctors.map(d => <option key={d.id} value={d.id}>{d.name} (₹{d.fee})</option>)}
+                  </select>
+                )}
                 <select value={newVisit.slot} onChange={e => setNewVisit({ ...newVisit, slot: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
                   <option value="Walk-in">Walk-in</option>
                   <option value="10:00 AM">10:00 AM</option>
@@ -2365,7 +2427,7 @@ export default function ClinicOSPro() {
         darkMode ? 'bg-slate-900/85 border-slate-800 text-slate-400' : 'bg-white/85 border-slate-200 text-slate-500'
       }`}>
         {navItems
-          .filter(item => !item.ownerOnly || actingRole === 'owner')
+          .filter(item => !item.ownerOnly || ownerView)
           .slice(0, 5)
           .map(item => (
             <button
