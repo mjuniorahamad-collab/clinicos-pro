@@ -3,11 +3,14 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Copy, Send, X } from 'lucide-react';
 import {
+  LANG_HINT,
+  LANG_LABEL,
   MESSAGE_TEMPLATES,
   buildMessage,
   suggestTemplates,
   waLink,
   type MessageContext,
+  type MessageLang,
   type MessageTemplateId,
 } from '@/lib/messages';
 
@@ -23,11 +26,14 @@ export default function MessageComposer({
   context,
   initialKind,
   title,
+  defaultLang = 'en',
   onClose,
 }: {
   phone: string;
   context: MessageContext;
   initialKind?: MessageTemplateId;
+  /** Clinic default from Settings; the desk can override it per message. */
+  defaultLang?: MessageLang;
   /** Patient or guardian name, shown in the header so the desk knows who. */
   title: string;
   onClose: () => void;
@@ -36,12 +42,17 @@ export default function MessageComposer({
   const [kind, setKind] = useState<MessageTemplateId>(
     initialKind ?? ordered[0]?.id ?? 'token-issued'
   );
+  /**
+   * Language starts at the clinic default and can be flipped for this one
+   * message without touching the setting.
+   */
+  const [lang, setLang] = useState<MessageLang>(defaultLang);
   /** Set when the desk edits the text; null means "use the template as is". */
   const [draft, setDraft] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const template = MESSAGE_TEMPLATES.find((t) => t.id === kind) ?? MESSAGE_TEMPLATES[0];
-  const generated = buildMessage(kind, context);
+  const generated = buildMessage(kind, context, lang);
   const text = draft ?? generated;
 
   const choose = (id: MessageTemplateId) => {
@@ -75,7 +86,31 @@ export default function MessageComposer({
           </button>
         </div>
 
-        <div className="px-4 py-3 border-b border-slate-100">
+        <div className="px-4 py-3 border-b border-slate-100 space-y-2">
+          {/* Language first: the desk decides the language before reading. */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
+              {(['en', 'hi'] as const).map((code) => (
+                <button
+                  key={code}
+                  onClick={() => {
+                    if (code === lang) return;
+                    setLang(code);
+                    // Rebuild from the template: an English edit cannot be
+                    // safely translated, so the flip starts clean.
+                    setDraft(null);
+                    setCopied(false);
+                  }}
+                  className={`px-3 py-1 text-[11px] font-semibold transition ${
+                    code === lang ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {LANG_LABEL[code]}
+                </button>
+              ))}
+            </div>
+            <span className="text-[10px] text-slate-400 text-right">{LANG_HINT}</span>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {ordered.map((t) => (
               <button
@@ -108,7 +143,8 @@ export default function MessageComposer({
             className="w-full text-xs leading-relaxed border border-slate-200 rounded-xl p-3 font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-200"
           />
           <p className="text-[10px] text-slate-400 mt-1">
-            Edit if you need to. The text is English so it reads the same on every phone.
+            Edit if you need to. Medicine names, dates and the doctor&apos;s notes are never
+            translated automatically.
           </p>
         </div>
 

@@ -11,6 +11,8 @@ export type ClinicProfile = {
   address: string;
   phone: string;
   reviewUrl: string;
+  /** Default language for patient WhatsApp messages (en or hi). */
+  messageLang: 'en' | 'hi';
   ownerEmail?: string | null;
 };
 
@@ -526,7 +528,7 @@ export function createClinicStore(): ClinicStore | null {
     async listClinics() {
       const { data, error } = await db
         .from('clinics')
-        .select('id,name,address,phone,review_url,owner_email')
+        .select('id,name,address,phone,review_url,owner_email,message_lang')
         .order('created_at', { ascending: true });
       if (error) {
         console.error('[clinicos] listClinics', error.message);
@@ -538,6 +540,7 @@ export function createClinicStore(): ClinicStore | null {
         address: (row.address as string) ?? '',
         phone: (row.phone as string) ?? '',
         reviewUrl: (row.review_url as string) ?? '',
+        messageLang: ((row.message_lang as string) === 'hi' ? 'hi' : 'en'),
         ownerEmail: (row.owner_email as string) ?? null,
       }));
     },
@@ -548,6 +551,7 @@ export function createClinicStore(): ClinicStore | null {
       if (patch.address !== undefined) payload.address = patch.address;
       if (patch.phone !== undefined) payload.phone = patch.phone;
       if (patch.reviewUrl !== undefined) payload.review_url = patch.reviewUrl;
+      if (patch.messageLang !== undefined) payload.message_lang = patch.messageLang;
       const { error } = await db.from('clinics').update(payload).eq('id', id);
       return error ? { error: friendlyDbError(error.message) } : {};
     },

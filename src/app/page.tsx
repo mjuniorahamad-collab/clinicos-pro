@@ -15,7 +15,13 @@ import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import MessageComposer from '@/components/MessageComposer';
 import { COUNCILS, regNoPlaceholder } from '@/lib/councils';
-import { suggestTemplates, type MessageContext, type MessageTemplateId } from '@/lib/messages';
+import {
+  LANG_LABEL,
+  suggestTemplates,
+  type MessageContext,
+  type MessageLang,
+  type MessageTemplateId,
+} from '@/lib/messages';
 import PasswordRecovery from '../components/PasswordRecovery';
 import LinkProblem from '../components/LinkProblem';
 import SetPassword from '../components/SetPassword';
@@ -154,6 +160,7 @@ const DEFAULT_CLINIC = {
   address: 'Station Road, Civil Lines',
   phone: '+91 98765 43210',
   reviewUrl: 'https://g.page/r/citycare-clinic/review',
+  messageLang: 'en' as MessageLang,
 };
 
 const LAB_OPTIONS = ['CBC', 'Blood Sugar', 'X-Ray', 'Urine R/M', 'Lipid Profile', 'ECG'];
@@ -172,7 +179,10 @@ export default function ClinicOSPro() {
   // Free-text fields are held locally and written once, on blur. Writing on
   // every keystroke fired a DB request per character and raced other devices.
   const [vitalsDraft, setVitalsDraft] = useState({ bp: '', temp: '', weight: '', spo2: '', notes: '' });
-  const [clinicDraft, setClinicDraft] = useState({ name: '', address: '', phone: '', reviewUrl: '' });
+  const [clinicDraft, setClinicDraft] = useState({
+    name: '', address: '', phone: '', reviewUrl: '',
+    messageLang: 'en' as 'en' | 'hi',
+  });
   const [banner, setBanner] = useState<{ tone: 'error' | 'ok'; text: string } | null>(null);
   // A reset link creates a temporary session; until the password is replaced
   // the user must not reach the dashboard.
@@ -319,6 +329,7 @@ export default function ClinicOSPro() {
         address: data.clinic.address,
         phone: data.clinic.phone,
         reviewUrl: data.clinic.reviewUrl,
+        messageLang: data.clinic.messageLang,
       };
       setClinic(profile);
       // Only seeds the form when the user switches clinic (or after a save).
@@ -2633,6 +2644,50 @@ export default function ClinicOSPro() {
             </div>
           )}
 
+          {/* MESSAGE LANGUAGE (owner only) — the default the desk starts from. */}
+          {activeTab === 'settings' && ownerView && (
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-xl space-y-3">
+              <div className="flex items-center gap-2 font-bold text-slate-900">
+                <MessageCircle className="w-5 h-5 text-emerald-600" /> Patient message language
+              </div>
+              <p className="text-xs text-slate-500">
+                What patients read in WhatsApp messages. The app itself stays in English. The
+                receptionist can still send any single message in the other language.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {(['en', 'hi'] as const).map(lang => (
+                  <button
+                    key={lang}
+                    onClick={async () => {
+                      if (!store || !data.clinicId) return;
+                      setClinicDraft(prev => ({ ...prev, messageLang: lang }));
+                      saveClinicField({ messageLang: lang });
+                      const { error } = await store.updateClinic(data.clinicId, { messageLang: lang });
+                      if (error) {
+                        notify(error);
+                        return;
+                      }
+                      setBanner({
+                        tone: 'ok',
+                        text: `New messages will start in ${lang === 'hi' ? 'Hindi' : 'English'}.`,
+                      });
+                    }}
+                    className={`px-3 py-2.5 rounded-xl text-sm font-semibold border transition ${
+                      (clinicDraft.messageLang ?? clinic.messageLang) === lang
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {LANG_LABEL[lang]}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Medicine names, dates and the doctor&apos;s own notes are never translated.
+              </p>
+            </div>
+          )}
+
           {/* STAFF ACCESS (owner only) */}
           {/* Password lives outside the owner-only card: the person who signed in
               by email code is usually the doctor, not the owner. */}
@@ -2971,6 +3026,7 @@ export default function ClinicOSPro() {
           title={messageFor.name}
           context={messageContext(messageFor)}
           initialKind={messageKind}
+          defaultLang={clinic.messageLang}
           onClose={() => setMessageFor(null)}
         />
       )}
@@ -2979,6 +3035,7 @@ export default function ClinicOSPro() {
           phone={patientMessage.phone}
           title={patientMessage.name}
           context={patientMessageContext(patientMessage)}
+          defaultLang={clinic.messageLang}
           onClose={() => setPatientMessage(null)}
         />
       )}
