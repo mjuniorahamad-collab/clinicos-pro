@@ -23,6 +23,10 @@ create table if not exists public.clinics (
 -- Permanent patient identity: one row per person per clinic, UHID reused on
 -- every visit. A phone number can hold a whole household via patient_no.
 alter table public.clinics add column if not exists code text not null default '';
+-- Patient-facing message language; the app UI itself stays English.
+alter table public.clinics add column if not exists message_lang text not null default 'en';
+alter table public.clinics drop constraint if exists clinics_message_lang_check;
+alter table public.clinics add constraint clinics_message_lang_check check (message_lang in ('en', 'hi'));
 
 create table if not exists public.patients (
   id uuid primary key default gen_random_uuid(),
