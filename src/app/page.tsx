@@ -13,7 +13,9 @@ import { useClinicData } from '../lib/useClinicData';
 import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
+import MessageComposer from '@/components/MessageComposer';
 import { COUNCILS, regNoPlaceholder } from '@/lib/councils';
+import { suggestTemplates, type MessageContext, type MessageTemplateId } from '@/lib/messages';
 import PasswordRecovery from '../components/PasswordRecovery';
 import LinkProblem from '../components/LinkProblem';
 import SetPassword from '../components/SetPassword';
@@ -691,14 +693,77 @@ export default function ClinicOSPro() {
     a.click();
   };
 
-  const sendWhatsApp = (v: Visit) => {
+  /**
+   * Everything a message needs to know about one visit. Built in one place so
+   * every button on every screen writes the same facts the same way.
+   */
+  const messageContext = (v: Visit): MessageContext => {
     const doc = doctors.find(d => d.id === v.doctorId);
-    const rxText = v.rx.length > 0 ? `\n*Medicines:*\n${v.rx.map((r, i) => `${i + 1}. ${r.medicine} (${r.dosage}) - ${r.days}`).join('\n')}` : '';
-    const labText = v.labs.length > 0 ? `\n*Tests Advised:* ${v.labs.join(', ')}` : '';
-    const reviewText = clinic.reviewUrl ? `\n\nRate your visit: ${clinic.reviewUrl}` : '';
-    const msg = `*${clinic.name}*\nHello ${v.name}, Token #${v.token} (${doc?.name || 'Doctor'}).${rxText}${labText}${v.notes ? `\n*Notes:* ${v.notes}` : ''}${v.followUp ? `\n*Follow-up:* After ${v.followUp}` : ''}${reviewText}`;
-    window.open(`https://wa.me/91${v.phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`, '_blank');
+    return {
+      clinicName: clinic.name,
+      clinicPhone: clinic.phone,
+      clinicAddress: clinic.address,
+      reviewUrl: clinic.reviewUrl,
+      patientName: v.name,
+      uhid: v.uhid,
+      token: v.token,
+      doctorName: doc?.name,
+      doctorSpecialty: doc?.specialty,
+      doctorRegNo: doc?.regNo,
+      doctorCouncil: doc?.council,
+      fee: v.fee,
+      paid: v.paid,
+      paymentMode: v.paymentMode,
+      pendingAmount: v.paid ? 0 : v.fee,
+      rx: v.rx,
+      labs: v.labs,
+      notes: v.notes,
+      followUp: v.followUp,
+      followUpDate: v.followUpDate,
+      slot: v.slot,
+      guardianName: v.guardianName,
+      guardianRelation: v.guardianRelation,
+      allergies: v.allergies,
+    };
   };
+
+  /** The message menu for one visit. Opened by the WhatsApp button. */
+  const [messageFor, setMessageFor] = useState<Visit | null>(null);
+  /** Which ready-made message is previewed inside that menu. */
+  const [messageKind, setMessageKind] = useState<MessageTemplateId>('token-issued');
+  /** Messaging straight from a patient record with no visit open. */
+  const [patientMessage, setPatientMessage] = useState<PatientRow | null>(null);
+
+  /**
+   * Open the message menu on the template that fits the moment, so the usual
+   * case really is one click: "Remind" on a follow-up opens with the follow-up
+   * message already composed.
+   */
+  const openMessageMenu = (v: Visit, kind?: MessageTemplateId) => {
+    const suggested = kind ?? suggestTemplates(messageContext(v))[0]?.id ?? 'token-issued';
+    setMessageKind(suggested);
+    setMessageFor(v);
+  };
+
+  /** Context for a patient record with no today's-visit attached. */
+  const patientMessageContext = (p: PatientRow): MessageContext => {
+    const lastVisit = visits.find(v => v.patientId === p.id);
+    return {
+      clinicName: clinic.name,
+      clinicPhone: clinic.phone,
+      clinicAddress: clinic.address,
+      reviewUrl: clinic.reviewUrl,
+      patientName: p.name,
+      uhid: p.uhid,
+      doctorName: lastVisit ? doctors.find(d => d.id === lastVisit.doctorId)?.name : undefined,
+      guardianName: p.guardian_name,
+      guardianRelation: p.guardian_relation,
+      followUpDate: lastVisit?.followUpDate,
+      followUp: lastVisit?.followUp,
+      notes: lastVisit?.notes,
+    };
+  };
+
 
   const totalCollected = visits.filter(v => v.paid).reduce((s, v) => s + v.fee, 0);
   const cashTotal = visits.filter(v => v.paid && v.paymentMode === 'Cash').reduce((s, v) => s + v.fee, 0);
@@ -1436,13 +1501,22 @@ export default function ClinicOSPro() {
                               </div>
                             </div>
                           </div>
-                          <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            v.status === 'in_consultation' ? 'bg-blue-100 text-blue-700' :
-                            v.status === 'waiting' ? 'bg-amber-100 text-amber-700' :
-                            v.status === 'hold' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-700'
-                          }`}>
-                            {v.status === 'in_consultation' ? 'Inside' : v.status === 'waiting' ? 'Waiting' : v.status === 'hold' ? 'Hold' : 'Done'}
-                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              onClick={(e) => { e.stopPropagation(); openMessageMenu(v); }}
+                              title="Ready-made WhatsApp message"
+                              className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </button>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              v.status === 'in_consultation' ? 'bg-blue-100 text-blue-700' :
+                              v.status === 'waiting' ? 'bg-amber-100 text-amber-700' :
+                              v.status === 'hold' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-700'
+                            }`}>
+                              {v.status === 'in_consultation' ? 'Inside' : v.status === 'waiting' ? 'Waiting' : v.status === 'hold' ? 'Hold' : 'Done'}
+                            </span>
+                          </div>
                         </div>
                       );
                     })}
@@ -1776,7 +1850,7 @@ export default function ClinicOSPro() {
                           <button onClick={() => window.print()} className="py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center justify-center gap-1.5">
                             <Printer className="w-4 h-4" /> Print Rx
                           </button>
-                          <button onClick={() => sendWhatsApp(selectedVisit)} className="py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold flex items-center justify-center gap-1.5">
+                          <button onClick={() => openMessageMenu(selectedVisit)} className="py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold flex items-center justify-center gap-1.5">
                             <MessageCircle className="w-4 h-4" /> WhatsApp
                           </button>
                         </div>
@@ -1845,10 +1919,7 @@ export default function ClinicOSPro() {
 
                           <div className="flex items-center gap-2">
                             <button
-                              onClick={() => {
-                                const msg = `*${clinic.name}*\nDear ${v.name}, your follow-up with ${doc?.name || 'Doctor'} is due (${v.followUp}). Please visit the clinic or reply to book your token.`;
-                                window.open(`https://wa.me/91${v.phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`, '_blank');
-                              }}
+                              onClick={() => openMessageMenu(v, 'follow-up-due')}
                               className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
                             >
                               <MessageCircle className="w-3.5 h-3.5" /> Remind
@@ -1924,6 +1995,21 @@ export default function ClinicOSPro() {
                               className="text-xs font-semibold text-blue-700 hover:underline"
                             >
                               History
+                            </button>
+                            <button
+                              onClick={() => {
+                                const latest = visits.find(v => v.patientId === p.id);
+                                if (latest) {
+                                  openMessageMenu(latest);
+                                  return;
+                                }
+                                // No visit today: message them from the patient
+                                // record itself, with a minimal context.
+                                setPatientMessage(p);
+                              }}
+                              className="ml-3 text-xs font-semibold text-emerald-700 hover:underline"
+                            >
+                              Message
                             </button>
                           </td>
                         </tr>
@@ -2878,6 +2964,25 @@ export default function ClinicOSPro() {
           </div>
         </div>
       )}
+      {/* READY-MADE WHATSAPP MESSAGES */}
+      {messageFor && (
+        <MessageComposer
+          phone={messageFor.guardianPhone && minorBand(messageFor.age) ? messageFor.guardianPhone : messageFor.phone}
+          title={messageFor.name}
+          context={messageContext(messageFor)}
+          initialKind={messageKind}
+          onClose={() => setMessageFor(null)}
+        />
+      )}
+      {patientMessage && (
+        <MessageComposer
+          phone={patientMessage.phone}
+          title={patientMessage.name}
+          context={patientMessageContext(patientMessage)}
+          onClose={() => setPatientMessage(null)}
+        />
+      )}
+
       {/* MOBILE BOTTOM NAVIGATION BAR */}
       <nav className={`lg:hidden fixed bottom-0 inset-x-0 z-30 border-t px-2 py-2 flex justify-around items-center print:hidden backdrop-blur-xl ${
         darkMode ? 'bg-slate-900/85 border-slate-800 text-slate-400' : 'bg-white/85 border-slate-200 text-slate-500'
