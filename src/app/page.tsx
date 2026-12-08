@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useClinicData } from '../lib/useClinicData';
-import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type VisitRow } from '../lib/clinic-store';
+import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import { COUNCILS, regNoPlaceholder } from '@/lib/councils';
@@ -113,6 +113,12 @@ interface Visit {
   address: string;
   /** ABHA (Ayushman Bharat Health Account) number, optional. */
   abhaId: string;
+  /** Permanent patient identity once the visit is linked to a patient row. */
+  patientId: string;
+  /** Household member number on a shared phone: 1 = owner, 2 = spouse, 3 = child. */
+  patientNo: number | null;
+  /** Clinic-issued permanent number, e.g. GH-0001. Empty until linked. */
+  uhid: string;
   /** Parent / adult companion of a patient under 18. */
   guardianName: string;
   guardianRelation: string;
@@ -191,6 +197,21 @@ export default function ClinicOSPro() {
   const [darkMode, setDarkMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
+  /**
+   * Patient rows for this clinic. Used for UHID display, the repeat-patient
+   * search in the token form, and the patient history panel.
+   */
+  const [patients, setPatients] = useState<PatientRow[]>([]);
+  /** Repeat-patient lookup inside the token modal. */
+  const [patientQuery, setPatientQuery] = useState('');
+  const [patientMatches, setPatientMatches] = useState<PatientRow[]>([]);
+  /** Patient being resolved on a token: null = brand new person. */
+  const [linkedPatient, setLinkedPatient] = useState<PatientRow | null>(null);
+  /** Force a new household member on a phone number already in use. */
+  const [newHouseholdMember, setNewHouseholdMember] = useState(false);
+  /** Full visit history for the patient open in the directory. */
+  const [historyPatient, setHistoryPatient] = useState<PatientRow | null>(null);
+  const [historyVisits, setHistoryVisits] = useState<Visit[]>([]);
   const [billingFilter, setBillingFilter] = useState<'all' | 'paid' | 'pending'>('all');
   const [selectedVisit, setSelectedVisit] = useState<Visit | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -235,6 +256,14 @@ export default function ClinicOSPro() {
     active: d.active !== false,
   });
 
+  /**
+   * The UHID lives on the patient row, not on the visit. It is looked up from
+   * the loaded patient list so the queue can print "GH-0001" without a join on
+   * every row; an unlinked legacy visit simply has none.
+   */
+  const uhidFor = (patientId: string | null) =>
+    (patientId && patients.find(p => p.id === patientId)?.uhid) || '';
+
   const mapVisit = (v: VisitRow): Visit => ({
     id: v.id,
     token: v.token,
@@ -254,6 +283,10 @@ export default function ClinicOSPro() {
     spo2: v.spo2 ?? '',
     address: v.address ?? '',
     abhaId: v.abha_id ?? '',
+    patientId: v.patient_id ?? '',
+    patientNo: v.patient_no ?? null,
+    // Resolved from the loaded patient list so the row can show GH-0001.
+    uhid: uhidFor(v.patient_id),
     guardianName: v.guardian_name ?? '',
     guardianRelation: v.guardian_relation ?? '',
     guardianPhone: v.guardian_phone ?? '',
@@ -291,9 +324,17 @@ export default function ClinicOSPro() {
       if (!clinicDirtyRef.current) setClinicDraft(profile);
     }
     setDoctors(data.doctors.map(mapDoctor));
+    // The patient list is loaded alongside the visit feed (for UHID display and
+    // repeat-patient search); a failure leaves it empty rather than blocking.
+    if (store && data.clinicId) {
+      void store.listPatients(data.clinicId).then(setPatients);
+    }
     setVisits(data.visits.map(mapVisit));
     setExpenses(data.expenses.map(mapExpense));
-  }, [data.clinic, data.doctors, data.visits, data.expenses]);
+    // uhidFor reads `patients`, and mapVisit calls it, so the patient list is
+    // part of what this hydrate depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.clinic, data.doctors, data.visits, data.expenses, patients.length]);
 
   // Hydrate UI state from the live feed (deferred: syncing inside the effect
   // body would cascade renders).
@@ -420,6 +461,32 @@ export default function ClinicOSPro() {
       return;
     }
     const doc = doctors.find(d => d.id === newVisit.doctorId);
+
+    // Resolve the person before the visit: this is what makes a returning
+    // patient one record with a UHID instead of a fresh row every time.
+    let patientId: string | undefined = linkedPatient?.id;
+    let patientNo: number | undefined = linkedPatient?.patient_no;
+    const { patient, error: patientError } = await store.ensurePatient(data.clinicId, {
+      name: newVisit.name,
+      phone: newVisit.phone,
+      age: newVisit.age,
+      gender: newVisit.gender,
+      address: newVisit.address,
+      abhaId: newVisit.abhaId,
+      guardianName: newVisit.guardianName,
+      guardianRelation: newVisit.guardianRelation,
+      guardianPhone: newVisit.guardianPhone,
+      newPatient: newHouseholdMember,
+    });
+    if (patientError) {
+      // The token is what the patient in front of us needs. A failed identity
+      // write is reported but must not cost them their place in the queue.
+      notify(`Token saved without a patient record: ${patientError}`);
+    } else if (patient) {
+      patientId = patient.id;
+      patientNo = patient.patient_no;
+    }
+
     const { error } = await store.createVisit(data.clinicId, {
       doctorId: newVisit.doctorId,
       patientName: newVisit.name,
@@ -440,6 +507,8 @@ export default function ClinicOSPro() {
       guardianRelation: newVisit.guardianRelation,
       guardianPhone: newVisit.guardianPhone,
       guardianIdSeen: newVisit.guardianIdSeen,
+      patientId,
+      patientNo,
       notes: newVisit.notes,
     });
     if (error) {
@@ -457,6 +526,10 @@ export default function ClinicOSPro() {
       notes: ''
     });
     setShowAddModal(false);
+    setLinkedPatient(null);
+    setNewHouseholdMember(false);
+    setPatientQuery('');
+    setPatientMatches([]);
   };
 
   // Optimistic UI update + write-through to Supabase.
@@ -790,7 +863,10 @@ export default function ClinicOSPro() {
             </div>
           </div>
           <div className="flex justify-between text-sm mb-6 bg-slate-100 p-3 rounded">
-            <span><strong>Patient:</strong> {selectedVisit.name} ({selectedVisit.age}y/{genderShort(selectedVisit.gender)})</span>
+            <span>
+              <strong>Patient:</strong> {selectedVisit.name} ({selectedVisit.age}y/{genderShort(selectedVisit.gender)})
+              {selectedVisit.uhid ? <span className="font-mono text-xs"> · {selectedVisit.uhid}</span> : null}
+            </span>
             <span><strong>Phone:</strong> {selectedVisit.phone}</span>
             <span><strong>Token:</strong> #{selectedVisit.token}</span>
             <span><strong>Date:</strong> {new Date().toLocaleDateString('en-IN')}</span>
@@ -1402,7 +1478,14 @@ export default function ClinicOSPro() {
                               <span className="text-2xl font-bold mt-0.5 text-white">{selectedVisit.token}</span>
                             </div>
                             <div className="min-w-0">
-                              <h2 className="text-xl font-bold text-slate-900 truncate">{selectedVisit.name}</h2>
+                              <h2 className="text-xl font-bold text-slate-900 truncate">
+                                {selectedVisit.name}
+                                {selectedVisit.uhid && (
+                                  <span className="ml-2 align-middle font-mono text-[11px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                    {selectedVisit.uhid}
+                                  </span>
+                                )}
+                              </h2>
                               <p className="text-sm text-slate-500 mt-0.5">
                                 {selectedVisit.age}y · {genderLabel(selectedVisit.gender)}
                                 {selectedVisit.phone ? ` · ${selectedVisit.phone}` : ''}
@@ -1788,36 +1871,133 @@ export default function ClinicOSPro() {
 
           {/* TAB 3: PATIENTS DIRECTORY */}
           {activeTab === 'patients' && (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500 uppercase">
-                  <tr>
-                    <th className="p-4">Patient</th>
-                    <th className="p-4">Phone</th>
-                    <th className="p-4">Doctor</th>
-                    <th className="p-4">Last Notes</th>
-                    <th className="p-4">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredVisits.map(v => (
-                    <tr key={v.id} className="hover:bg-slate-50">
-                      <td className="p-4 font-semibold text-slate-900">
-                        {v.name}{' '}
-                        <span className="text-xs font-normal text-slate-400">
-                          ({v.age}y/{genderShort(v.gender)})
-                        </span>
-                      </td>
-                      <td className="p-4 text-slate-600">{v.phone}</td>
-                      <td className="p-4 text-slate-700">{doctors.find(d => d.id === v.doctorId)?.name || '—'}</td>
-                      <td className="p-4 text-xs text-slate-500 max-w-xs truncate">{v.notes || '—'}</td>
-                      <td className="p-4">
-                        <button onClick={() => sendWhatsApp(v)} className="text-emerald-600 hover:underline text-xs font-semibold">WhatsApp</button>
-                      </td>
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                  <h3 className="font-bold text-slate-900 text-sm">Registered patients</h3>
+                  <span className="text-xs text-slate-400">{patients.length}</span>
+                </div>
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500 uppercase">
+                    <tr>
+                      <th className="p-4">UHID</th>
+                      <th className="p-4">Patient</th>
+                      <th className="p-4">Phone</th>
+                      <th className="p-4">Actions</th>
                     </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {patients
+                      .filter(p =>
+                        !search ||
+                        p.name.toLowerCase().includes(search.toLowerCase()) ||
+                        p.phone_digits.includes(search.replace(/\D/g, '')) ||
+                        p.uhid.toLowerCase().includes(search.toLowerCase())
+                      )
+                      .map(p => (
+                        <tr key={p.id} className="hover:bg-slate-50">
+                          <td className="p-4 font-mono text-xs font-semibold text-slate-700">{p.uhid}</td>
+                          <td className="p-4 text-slate-900">
+                            {p.name}
+                            <span className="block text-xs font-normal text-slate-500">
+                              {p.age ? `${p.age}y` : 'age not recorded'} · {genderLabel(p.gender)}
+                              {p.patient_no > 1 ? ` · member ${p.patient_no}` : ''}
+                            </span>
+                          </td>
+                          <td className="p-4 text-slate-600">
+                            {p.phone}
+                            {p.guardian_name && (
+                              <span className="block text-[11px] text-slate-400">
+                                Guardian: {p.guardian_name} ({p.guardian_relation})
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-4">
+                            <button
+                              onClick={async () => {
+                                setHistoryPatient(p);
+                                setHistoryVisits([]);
+                                if (!store) return;
+                                const rows = await store.loadPatientVisits(p.id);
+                                setHistoryVisits(rows.map(mapVisit));
+                              }}
+                              className="text-xs font-semibold text-blue-700 hover:underline"
+                            >
+                              History
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    {patients.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="p-6 text-center text-xs text-slate-400">
+                          No patients registered yet. Each token creates or links a patient record.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* PATIENT HISTORY DRAWER */}
+          {historyPatient && (
+            <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <div className="bg-white w-full sm:max-w-2xl max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl shadow-xl">
+                <div className="sticky top-0 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-slate-900 text-sm truncate">
+                      {historyPatient.name} <span className="font-mono text-xs text-slate-500">{historyPatient.uhid}</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      {historyPatient.phone}
+                      {historyPatient.age ? ` · ${historyPatient.age}y` : ''} · {genderLabel(historyPatient.gender)}
+                    </p>
+                  </div>
+                  <button onClick={() => setHistoryPatient(null)} className="p-1.5 rounded-lg hover:bg-slate-100">
+                    <X className="w-4 h-4 text-slate-500" />
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-3">
+                  {historyVisits.length === 0 && (
+                    <p className="text-xs text-slate-400 text-center py-8">Loading or no visits yet.</p>
+                  )}
+                  {historyVisits.map(v => (
+                    <div key={v.id} className="rounded-xl border border-slate-200 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900">
+                          {v.date} · token #{v.token}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          v.status === 'completed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                        }`}>
+                          {v.status === 'completed' ? 'Done' : v.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {doctors.find(d => d.id === v.doctorId)?.name || 'Doctor not recorded'}
+                      </p>
+                      {(v.complaint || v.diagnosis) && (
+                        <p className="text-xs text-slate-700 mt-1.5">
+                          {v.complaint && <><strong>Complaint:</strong> {v.complaint}</>}
+                          {v.complaint && v.diagnosis ? ' · ' : ''}
+                          {v.diagnosis && <><strong>Diagnosis:</strong> {v.diagnosis}</>}
+                        </p>
+                      )}
+                      {v.rx.length > 0 && (
+                        <p className="text-xs text-slate-600 mt-1">
+                          <strong>Rx:</strong> {v.rx.map(r => `${r.medicine} (${r.dosage}, ${r.days})`).join('; ')}
+                        </p>
+                      )}
+                      {v.allergies && (
+                        <p className="text-xs text-rose-700 mt-1"><strong>Allergies:</strong> {v.allergies}</p>
+                      )}
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              </div>
             </div>
           )}
 
@@ -2474,6 +2654,96 @@ export default function ClinicOSPro() {
               <button onClick={() => setShowAddModal(false)}><X className="w-5 h-5 text-slate-400" /></button>
             </div>
             <form onSubmit={handleAddVisit} className="space-y-3">
+              {/* Repeat patient: find them by name, phone or UHID and the rest of
+                  the form fills itself. Everything stays editable. */}
+              {linkedPatient ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-emerald-800">
+                      Existing patient · {linkedPatient.uhid}
+                      {linkedPatient.patient_no > 1 ? ` · member ${linkedPatient.patient_no}` : ''}
+                    </p>
+                    <p className="text-[11px] text-emerald-700 truncate">
+                      {linkedPatient.name} · {linkedPatient.phone}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLinkedPatient(null)}
+                    className="text-[11px] font-semibold text-emerald-800 underline shrink-0"
+                  >
+                    Clear
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={patientQuery}
+                      onChange={async e => {
+                        const term = e.target.value;
+                        setPatientQuery(term);
+                        if (!store || !data.clinicId || term.trim().length < 2) {
+                          setPatientMatches([]);
+                          return;
+                        }
+                        setPatientMatches(await store.searchPatients(data.clinicId, term));
+                      }}
+                      placeholder="Returning patient? Search name, phone or UHID"
+                      className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  {patientMatches.length > 0 && (
+                    <div className="mt-1 rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+                      {patientMatches.map(p => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setLinkedPatient(p);
+                            setNewHouseholdMember(false);
+                            setPatientQuery('');
+                            setPatientMatches([]);
+                            setNewVisit(v => ({
+                              ...v,
+                              name: p.name,
+                              phone: p.phone,
+                              age: p.age,
+                              gender: (p.gender as typeof v.gender) || '',
+                              address: p.address,
+                              abhaId: p.abha_id,
+                              guardianName: p.guardian_name,
+                              guardianRelation: p.guardian_relation || 'Mother',
+                              guardianPhone: p.guardian_phone,
+                            }));
+                          }}
+                          className="w-full text-left px-3 py-2 hover:bg-slate-50"
+                        >
+                          <span className="block text-xs font-semibold text-slate-900">
+                            {p.name} <span className="font-normal text-slate-400">· {p.uhid}</span>
+                          </span>
+                          <span className="block text-[11px] text-slate-500">
+                            {p.phone}{p.age ? ` · ${p.age}y` : ''}
+                            {p.patient_no > 1 ? ` · member ${p.patient_no} on this phone` : ''}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {patientQuery.trim().length >= 2 && patientMatches.length === 0 && (
+                    <label className="mt-1 flex items-center gap-2 text-[11px] font-medium text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={newHouseholdMember}
+                        onChange={e => setNewHouseholdMember(e.target.checked)}
+                      />
+                      Same phone, different person (spouse / child) — create a new patient record
+                    </label>
+                  )}
+                </div>
+              )}
               <input type="text" required placeholder="Patient Name *" value={newVisit.name} onChange={e => setNewVisit({ ...newVisit, name: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
               <div className="grid grid-cols-3 gap-2">
                 <input type="tel" required placeholder="Phone *" value={newVisit.phone} onChange={e => setNewVisit({ ...newVisit, phone: e.target.value })} className="col-span-2 px-3 py-2 border border-slate-200 rounded-xl text-sm" />
