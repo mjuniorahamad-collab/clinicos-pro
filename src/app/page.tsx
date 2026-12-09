@@ -450,10 +450,31 @@ export default function ClinicOSPro() {
    */
   const ownerView = actingRole === 'owner' || isOwner;
   /**
+   * Who may see money.
+   *
+   *  - the owner, always;
+   *  - the reception desk, because taking cash is literally the job;
+   *  - a doctor's desk, never. A doctor saw the clinic's collection, expenses
+   *    and every colleague's revenue from their own screen.
+   */
+  const canSeeMoney = isOwner || actingRole === 'reception';
+  /**
    * The doctor this owner is. Used to stamp their own doctor record when they
    * are the only one, so a prescription carries a real signature.
    */
   const selfDoctor = isOwner ? (myDoctorDesk ?? soleDoctor) : undefined;
+
+  /**
+   * Keep the feed's financial scope in step with the desk being viewed. Switching
+   * from the owner desk to a doctor desk must drop the expense rows already in
+   * memory, not just hide them in the markup.
+   */
+  useEffect(() => {
+    const id = setTimeout(() => void data.refresh({ includeFinancials: canSeeMoney }), 0);
+    return () => clearTimeout(id);
+    // data.refresh is stable per clinic; canSeeMoney is the only thing that changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canSeeMoney, data.clinicId]);
 
   /** Surface failures in-place; window.alert was blocking and easy to miss. */
   const notify = (error?: string) => {
@@ -1445,14 +1466,14 @@ export default function ClinicOSPro() {
                 net profit and every colleague's revenue. The doctor gets what a
                 doctor needs — their own queue — and no clinic takings.
               */}
-              {!isOwner && (
+              {!canSeeMoney && (
                 <p className="rounded-2xl border border-slate-200 bg-white p-4 text-xs text-slate-500">
                   Clinic takings, expenses and other doctors&apos; revenue are visible to the owner
-                  only. Your own OPD list is below.
+                  and the reception desk only. Your own OPD list is below.
                 </p>
               )}
 
-              {isOwner && (<>
+              {canSeeMoney && (<>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
@@ -1463,6 +1484,7 @@ export default function ClinicOSPro() {
                   <div className="text-xs text-slate-500 mt-1.5">Cash ₹{cashTotal} · UPI ₹{upiTotal}</div>
                 </div>
 
+                {isOwner && (<>
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
                     <span>CLINIC EXPENSES</span>
@@ -1480,6 +1502,7 @@ export default function ClinicOSPro() {
                   <div className="text-3xl font-bold mt-2 text-emerald-600">₹{totalCollected - totalExpenses}</div>
                   <div className="text-xs text-slate-500 mt-1.5">Pending: ₹{pendingTotal}</div>
                 </div>
+                </>)}
 
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
                   <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
@@ -1510,6 +1533,7 @@ export default function ClinicOSPro() {
                 </div>
               </div>
 
+              {isOwner && (
               <div className="grid lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
                   <h3 className="font-bold text-slate-900 mb-4 flex items-center gap-2">
@@ -1587,6 +1611,7 @@ export default function ClinicOSPro() {
                   </div>
                 </div>
               </div>
+              )}
               </>)}
             </div>
           )}
@@ -2650,7 +2675,7 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 4: BILLING & HISAAB */}
-          {activeTab === 'billing' && ownerView && (
+          {activeTab === 'billing' && canSeeMoney && (
             <div className="space-y-4">
               <div className="flex justify-between items-center">
                 <div className="flex gap-2">
@@ -2703,7 +2728,9 @@ export default function ClinicOSPro() {
               </div>
 
               {/* Expenses live in their own table, so billing and the dashboard
-                  read the same persisted numbers. */}
+                  read the same persisted numbers. Hidden from the reception
+                  desk: it records what patients paid, not what the clinic spent. */}
+              {isOwner && (<>
               <div className="grid md:grid-cols-3 gap-4">
                 <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
                   <h3 className="font-bold text-slate-900 mb-3 flex items-center gap-2">
@@ -2759,6 +2786,21 @@ export default function ClinicOSPro() {
                   </div>
                 </div>
               </div>
+              </>)}
+
+              {/* Reception still needs its own end-of-day figure: what came in. */}
+              {!isOwner && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-2 text-sm max-w-sm">
+                  <h3 className="font-bold text-slate-900 mb-1">Cash summary</h3>
+                  <div className="flex justify-between"><span className="text-slate-500">Collection</span><span className="font-semibold text-emerald-700">₹{totalCollected}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Cash</span><span className="font-semibold text-slate-900">₹{cashTotal}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">UPI</span><span className="font-semibold text-slate-900">₹{upiTotal}</span></div>
+                  <div className="flex justify-between pt-2 border-t border-slate-200"><span className="text-slate-500">Pending</span><span className="font-semibold text-amber-700">₹{pendingTotal}</span></div>
+                  <p className="text-[11px] text-slate-400 pt-1">
+                    Expenses and profit are visible to the owner only.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

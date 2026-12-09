@@ -118,6 +118,38 @@ main > div {
 .dark-theme .bg-amber-100   { background-color: rgba(245, 158, 11, 0.16) !important; }
 .dark-theme .bg-slate-200   { background-color: rgba(255, 255, 255, 0.12) !important; }
 
+/* Emerald / blue / amber text at the 100-500 shades are used for money figures
+   ("₹300", "₹0 (0%)") and badges. Left out, they kept their light values and the
+   numbers turned into dark-on-dark smudges on a dark card. */
+.dark-theme .text-emerald-500,
+.dark-theme .text-emerald-400 { color: #34d399 !important; }
+.dark-theme .text-emerald-300 { color: #6ee7b7 !important; }
+.dark-theme .text-blue-500,
+.dark-theme .text-blue-400   { color: #60a5fa !important; }
+.dark-theme .text-amber-500,
+.dark-theme .text-amber-400  { color: #fbbf24 !important; }
+.dark-theme .text-indigo-500,
+.dark-theme .text-indigo-400 { color: #a5b4fc !important; }
+.dark-theme .text-rose-500,
+.dark-theme .text-rose-400   { color: #fb7185 !important; }
+.dark-theme .text-slate-300  { color: #cbd5e1 !important; }
+.dark-theme .text-slate-200  { color: #e2e8f0 !important; }
+.dark-theme .text-white       { color: #ffffff !important; }
+
+/* Accent backgrounds used for chips and bars. */
+.dark-theme .bg-slate-800,
+.dark-theme .bg-slate-900 {
+  background-color: rgba(15, 23, 42, 0.75) !important;
+}
+
+/* A black action button ("Export CSV", "Add") becomes unreadable on a dark card
+   only if its text colour is not pinned — it is, by Tailwind's text-white. */
+.dark-theme .bg-slate-900.text-white {
+  background-color: rgba(30, 41, 59, 0.9) !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
 /* ---- form controls ---- */
 .dark-theme input,
 .dark-theme select,
