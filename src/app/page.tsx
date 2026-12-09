@@ -207,7 +207,22 @@ export default function ClinicOSPro() {
     return Boolean(params.get('error') || params.get('error_code'));
   });
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [darkMode, setDarkMode] = useState(false);
+  /**
+   * Dark is the default skin; the choice is remembered per device. Read inside a
+   * lazy initialiser so the first paint is already correct, and guard
+   * localStorage because it throws in private mode / disabled storage.
+   */
+  const [darkMode, setDarkMode] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('clinicos.theme');
+      if (saved === 'light') return false;
+      if (saved === 'dark') return true;
+    } catch {
+      // Storage unavailable: fall through to the default.
+    }
+    return true;
+  });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
   /**
@@ -1274,7 +1289,13 @@ export default function ClinicOSPro() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-semibold text-white truncate">{data.session?.email}</p>
-              <p className="text-[10px] text-slate-400">{isOwner ? 'Clinic owner' : 'Staff access'}</p>
+              <p className="text-[10px] text-slate-400">
+                {isOwner
+                  ? `Clinic owner${actingRole !== 'owner' ? ` · viewing as ${activeDoc?.name ?? 'reception'}` : ''}`
+                  : myDoctorDesk
+                    ? 'Doctor'
+                    : 'Reception'}
+              </p>
             </div>
             <button
               onClick={() => void data.signOut()}
@@ -1349,7 +1370,15 @@ export default function ClinicOSPro() {
               />
             </div>
             <button
-              onClick={() => setDarkMode(!darkMode)}
+              onClick={() => {
+                const next = !darkMode;
+                setDarkMode(next);
+                try {
+                  window.localStorage.setItem('clinicos.theme', next ? 'dark' : 'light');
+                } catch {
+                  // Not fatal: the toggle still works for this session.
+                }
+              }}
               title="Toggle Dark/Light Mode"
               className={`p-2 rounded-xl border transition ${
                 darkMode ? 'border-slate-700 bg-slate-800 text-amber-400 hover:bg-slate-700' : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
@@ -1410,6 +1439,20 @@ export default function ClinicOSPro() {
           {/* TAB 1: OWNER DASHBOARD */}
           {activeTab === 'dashboard' && ownerView && (
             <div className="space-y-6">
+              {/*
+                Money is the owner's business, not the doctor's. A doctor sitting
+                at their own desk saw the clinic's gross collection, expenses,
+                net profit and every colleague's revenue. The doctor gets what a
+                doctor needs — their own queue — and no clinic takings.
+              */}
+              {!isOwner && (
+                <p className="rounded-2xl border border-slate-200 bg-white p-4 text-xs text-slate-500">
+                  Clinic takings, expenses and other doctors&apos; revenue are visible to the owner
+                  only. Your own OPD list is below.
+                </p>
+              )}
+
+              {isOwner && (<>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
@@ -1544,6 +1587,7 @@ export default function ClinicOSPro() {
                   </div>
                 </div>
               </div>
+              </>)}
             </div>
           )}
 
