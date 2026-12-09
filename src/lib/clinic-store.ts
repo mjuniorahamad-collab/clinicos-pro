@@ -272,6 +272,13 @@ export type ClinicStore = {
   removeDoctor(id: string): Promise<{ error?: string }>;
 
   loadVisits(clinicId: string, date?: string): Promise<VisitRow[]>;
+  /**
+   * Every visit in a date range, oldest first — the raw material for the monthly
+   * report. Newest-last so a running "first visit" check stays correct.
+   */
+  loadVisitsBetween(clinicId: string, from: string, to: string): Promise<VisitRow[]>;
+  /** All expenses in a date range — the month's outgoings for the report. */
+  loadExpensesBetween(clinicId: string, from: string, to: string): Promise<ExpenseRow[]>;
   /** All visits ever recorded for one patient, newest first. */
   loadPatientVisits(patientId: string): Promise<VisitRow[]>;
   /**
@@ -680,6 +687,22 @@ export function createClinicStore(): ClinicStore | null {
       return (data ?? []) as VisitRow[];
     },
 
+    async loadVisitsBetween(clinicId, from, to) {
+      const { data, error } = await db
+        .from('visits')
+        .select(VISIT_COLUMNS)
+        .eq('clinic_id', clinicId)
+        .gte('visit_date', from)
+        .lte('visit_date', to)
+        .order('visit_date', { ascending: true })
+        .order('created_at', { ascending: true });
+      if (error) {
+        console.error('[clinicos] loadVisitsBetween', error.message);
+        return [];
+      }
+      return (data ?? []) as VisitRow[];
+    },
+
     async loadPatientVisits(patientId) {
       const { data, error } = await db
         .from('visits')
@@ -950,6 +973,21 @@ export function createClinicStore(): ClinicStore | null {
         return { rows: [], error: friendlyDbError(error.message) };
       }
       return { rows: (data ?? []) as ExpenseRow[] };
+    },
+
+    async loadExpensesBetween(clinicId, from, to) {
+      const { data, error } = await db
+        .from('expenses')
+        .select('id,clinic_id,title,amount,category,expense_date,created_at')
+        .eq('clinic_id', clinicId)
+        .gte('expense_date', from)
+        .lte('expense_date', to)
+        .order('expense_date', { ascending: true });
+      if (error) {
+        console.error('[clinicos] loadExpensesBetween', error.message);
+        return [];
+      }
+      return (data ?? []) as ExpenseRow[];
     },
 
     async addExpense(clinicId, input) {
