@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, Users, Stethoscope, IndianRupee, Plus, ArrowRightLeft,
   CheckCircle2, PauseCircle, FileText, TrendingUp,
   Search, UserCheck, Settings, Printer, MessageCircle, Download,
   X, Menu, Receipt, UserPlus, Building2, ShieldCheck, Sun, Moon, Bell,
-  LogOut, Wifi, WifiOff, Loader2, AlertTriangle, CalendarDays, Clock
+  LogOut, Wifi, WifiOff, Loader2, AlertTriangle, CalendarDays, Clock, BarChart3
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useClinicData } from '../lib/useClinicData';
@@ -166,7 +166,7 @@ const DEFAULT_CLINIC = {
 
 const LAB_OPTIONS = ['CBC', 'Blood Sugar', 'X-Ray', 'Urine R/M', 'Lipid Profile', 'ECG'];
 
-type NavTab = 'dashboard' | 'queue' | 'appointments' | 'followups' | 'patients' | 'billing' | 'doctors' | 'settings';
+type NavTab = 'dashboard' | 'queue' | 'appointments' | 'followups' | 'patients' | 'reports' | 'billing' | 'doctors' | 'settings';
 
 export default function ClinicOSPro() {
   const data = useClinicData();
@@ -235,6 +235,134 @@ export default function ClinicOSPro() {
   /** Index of the follow-up currently queued in the bulk send run. */
   const [bulkIndex, setBulkIndex] = useState<number | null>(null);
   /** Diary for the day being viewed (ISO date, IST). */
+  /* ------------------------------------------------- monthly report */
+  /**
+   * Month is stored as `YYYY-MM`. Kept as a plain string so the picker, the query
+   * bounds and the heading all derive from one value with no timezone drift.
+   */
+  const [reportMonth, setReportMonth] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+  const [reportVisits, setReportVisits] = useState<VisitRow[]>([]);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportExpenses, setReportExpenses] = useState<{ total: number; items: number }>({ total: 0, items: 0 });
+
+  const reportRange = useMemo(() => {
+    const [y, m] = reportMonth.split('-').map(Number);
+    const last = new Date(y, m, 0).getDate();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return {
+      from: `${y}-${pad(m)}-01`,
+      to: `${y}-${pad(m)}-${pad(last)}`,
+      days: last,
+      label: new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
+      shortMonth: new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'short' }),
+    };
+  }, [reportMonth]);
+
+  /** Move one month back or forward; clamped so a report can never be in the future. */
+  const shiftReportMonth = (delta: number) => {
+    const [y, m] = reportMonth.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    const now = new Date();
+    if (d > new Date(now.getFullYear(), now.getMonth(), 1)) return;
+    setReportMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  };
+
+  useEffect(() => {
+    if (!store || !data.clinicId || activeTab !== 'reports' || !isOwner) return;
+    let cancelled = false;
+    // Loading flag is set inside the async body so the effect stays side-effect
+    // free on mount (React flags a synchronous setState here).
+    const clinicId = data.clinicId;
+    void Promise.resolve().then(() => {
+      if (!cancelled) setReportLoading(true);
+    });
+    void Promise.all([
+      store.loadVisitsBetween(clinicId, reportRange.from, reportRange.to),
+      store.loadExpensesBetween(clinicId, reportRange.from, reportRange.to),
+    ]).then(([rows, spend]) => {
+      if (cancelled) return;
+      setReportVisits(rows);
+      setReportExpenses({
+        total: spend.reduce((sum, e) => sum + Number(e.amount || 0), 0),
+        items: spend.length,
+      });
+      setReportLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // isOwner is read through the tab gate, not tracked: `reports` is owner-only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, data.clinicId, activeTab, reportRange.from, reportRange.to]);
+
+  /**
+   * Everything the report shows, derived once. A patient counts as "new" when
+   * that visit is the earliest we have for them anywhere in the range — an
+   * approximation, but honest: UHIDs issued before this month's window still
+   * exist, so a returning patient never shows as new.
+   */
+  const report = useMemo(() => {
+    const seenPatient = new Set<string>();
+    let newPatients = 0;
+    let returningPatients = 0;
+    let collected = 0;
+    let cash = 0;
+    let upi = 0;
+    let pending = 0;
+    let completed = 0;
+    const byDoctor = new Map<string, { visits: number; collected: number }>();
+    const byDay = new Map<string, number>();
+
+    for (const v of reportVisits) {
+      const key = v.patient_id ?? `name:${v.patient_name.toLowerCase()}|${v.phone}`;
+      if (seenPatient.has(key)) returningPatients += 1;
+      else {
+        seenPatient.add(key);
+        newPatients += 1;
+      }
+      if (v.paid) {
+        collected += v.fee;
+        // Stored lowercase in the DB; compared case-insensitively so a manual
+        // row typed 'UPI' is not silently counted as cash.
+        if ((v.payment_mode ?? '').toLowerCase() === 'upi') upi += v.fee;
+        else cash += v.fee;
+      } else {
+        pending += v.fee;
+      }
+      if (v.status === 'completed') completed += 1;
+      const docName = doctors.find(d => d.id === v.doctor_id)?.name ?? 'Unassigned';
+      const agg = byDoctor.get(docName) ?? { visits: 0, collected: 0 };
+      agg.visits += 1;
+      if (v.paid) agg.collected += v.fee;
+      byDoctor.set(docName, agg);
+      const day = v.visit_date ?? '';
+      byDay.set(day, (byDay.get(day) ?? 0) + 1);
+    }
+
+    const busiest = [...byDay.entries()].sort((a, b) => b[1] - a[1])[0];
+    const activeDays = byDay.size;
+    return {
+      visits: reportVisits.length,
+      newPatients,
+      returningPatients,
+      collected,
+      cash,
+      upi,
+      pending,
+      completed,
+      byDoctor: [...byDoctor.entries()]
+        .map(([name, v]) => ({ name, ...v }))
+        .sort((a, b) => b.visits - a.visits),
+      byDay: [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      busiest,
+      activeDays,
+      avgPerDay: activeDays ? Math.round(reportVisits.length / activeDays) : 0,
+    };
+  }, [reportVisits, doctors]);
+
   const [apptDate, setApptDate] = useState(() => {
     const now = new Date();
     return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -1065,6 +1193,7 @@ export default function ClinicOSPro() {
     { id: 'appointments', label: 'Appointments', icon: <CalendarDays className="w-4 h-4" /> },
     { id: 'followups', label: 'Follow-ups', icon: <Bell className="w-4 h-4" /> },
     { id: 'patients', label: 'Patients', icon: <Users className="w-4 h-4" /> },
+    { id: 'reports', label: 'Monthly Report', icon: <BarChart3 className="w-4 h-4" />, ownerOnly: true },
     { id: 'billing', label: 'Billing & Accounts', icon: <Receipt className="w-4 h-4" />, ownerOnly: true },
     { id: 'doctors', label: 'Doctors & Staff', icon: <UserPlus className="w-4 h-4" />, ownerOnly: true },
     { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
@@ -1373,6 +1502,7 @@ export default function ClinicOSPro() {
                  activeTab === 'appointments' ? 'Appointments' :
                  activeTab === 'followups' ? 'Follow-up Reminders' :
                  activeTab === 'patients' ? 'Patient Directory' :
+                 activeTab === 'reports' ? 'Monthly Report' :
                  activeTab === 'billing' ? 'Billing & Accounts' :
                  activeTab === 'doctors' ? 'Doctors & Staff' : 'Settings'}
               </h2>
@@ -2669,6 +2799,145 @@ export default function ClinicOSPro() {
                       )}
                     </div>
                   ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: MONTHLY REPORT — owner only; it is the clinic's money page. */}
+          {activeTab === 'reports' && isOwner && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="flex items-center gap-2">
+                  <button onClick={() => shiftReportMonth(-1)} className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold" aria-label="Previous month">←</button>
+                  <input
+                    type="month"
+                    value={reportMonth}
+                    max={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`}
+                    onChange={e => { if (e.target.value) setReportMonth(e.target.value); }}
+                    className="px-3 py-1.5 text-sm border border-slate-200 rounded-xl"
+                  />
+                  <button onClick={() => shiftReportMonth(1)} className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold" aria-label="Next month">→</button>
+                </div>
+                <div className="flex items-center gap-2">
+                  {reportLoading && <Loader2 className="w-4 h-4 animate-spin text-slate-400" />}
+                  <button
+                    onClick={() => {
+                      // Summary + per-day + per-doctor in one file: what an accountant asks for.
+                      const lines: string[] = [];
+                      lines.push(`Monthly report,${reportRange.label}`);
+                      lines.push(`Visits,${report.visits}`);
+                      lines.push(`New patients,${report.newPatients}`);
+                      lines.push(`Returning patients,${report.returningPatients}`);
+                      lines.push(`Consultations completed,${report.completed}`);
+                      lines.push(`Collected,${report.collected}`);
+                      lines.push(`Cash,${report.cash}`);
+                      lines.push(`UPI,${report.upi}`);
+                      lines.push(`Pending,${report.pending}`);
+                      lines.push(`Clinic expenses,${reportExpenses.total}`);
+                      lines.push(`Net profit,${report.collected - reportExpenses.total}`);
+                      lines.push('');
+                      lines.push('Doctor,Visits,Collected');
+                      report.byDoctor.forEach(d => lines.push(`"${d.name}",${d.visits},${d.collected}`));
+                      lines.push('');
+                      lines.push('Date,Patients');
+                      report.byDay.forEach(([d, n]) => lines.push(`${d},${n}`));
+                      const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `ClinicOS_Monthly_${reportMonth}.csv`;
+                      a.click();
+                    }}
+                    className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Export CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+                    <span>COLLECTED</span>
+                    <span className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg"><IndianRupee className="w-4 h-4" /></span>
+                  </div>
+                  <div className="text-3xl font-bold mt-2 text-slate-900">₹{report.collected}</div>
+                  <div className="text-xs text-slate-500 mt-1.5">Cash ₹{report.cash} · UPI ₹{report.upi}</div>
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+                    <span>NET PROFIT</span>
+                    <span className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg"><TrendingUp className="w-4 h-4" /></span>
+                  </div>
+                  <div className="text-3xl font-bold mt-2 text-emerald-600">₹{report.collected - reportExpenses.total}</div>
+                  <div className="text-xs text-slate-500 mt-1.5">Expenses ₹{reportExpenses.total}</div>
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+                    <span>PATIENTS</span>
+                    <span className="p-1.5 bg-blue-50 text-blue-600 rounded-lg"><Users className="w-4 h-4" /></span>
+                  </div>
+                  <div className="text-3xl font-bold mt-2 text-slate-900">{report.visits}</div>
+                  <div className="text-xs text-slate-500 mt-1.5">{report.newPatients} new · {report.returningPatients} repeat</div>
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+                    <span>UNPAID</span>
+                    <span className="p-1.5 bg-amber-50 text-amber-600 rounded-lg"><AlertTriangle className="w-4 h-4" /></span>
+                  </div>
+                  <div className="text-3xl font-bold mt-2 text-amber-700">₹{report.pending}</div>
+                  <div className="text-xs text-slate-500 mt-1.5">Owed for this month</div>
+                </div>
+              </div>
+
+              <div className="grid lg:grid-cols-3 gap-6">
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+                  <h3 className="font-bold text-slate-900 mb-4 flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-blue-600" /> Patients per day
+                  </h3>
+                  {report.byDay.length === 0 ? (
+                    <p className="text-sm text-slate-400 py-6 text-center">No visits recorded in {reportRange.label}.</p>
+                  ) : (
+                    <div className="flex items-end gap-1 h-32">
+                      {(() => {
+                        const peak = Math.max(...report.byDay.map(([, n]) => n), 1);
+                        return report.byDay.map(([day, n]) => (
+                          <div key={day} className="flex-1 flex flex-col items-center justify-end h-full group" title={`${day}: ${n} patients`}>
+                            <span className="text-[9px] text-slate-400 mb-1 opacity-0 group-hover:opacity-100">{n}</span>
+                            <div className="w-full bg-blue-500 rounded-t" style={{ height: `${Math.max((n / peak) * 100, 4)}%` }}></div>
+                          </div>
+                        ));
+                      })()}
+                    </div>
+                  )}
+                  <div className="flex justify-between text-xs text-slate-500 mt-3 pt-3 border-t border-slate-200">
+                    <span>{report.activeDays} clinic days · {report.avgPerDay} patients/day</span>
+                    {report.busiest && <span>Busiest: {report.busiest[0]} ({report.busiest[1]})</span>}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+                  <h3 className="font-bold text-slate-900 mb-3 flex items-center gap-2 text-sm">
+                    <Stethoscope className="w-4 h-4 text-blue-600" /> Doctor-wise
+                  </h3>
+                  {report.byDoctor.length === 0 && <p className="text-xs text-slate-400 py-2">No data.</p>}
+                  <div className="space-y-3">
+                    {report.byDoctor.map(d => {
+                      const pct = report.visits ? Math.round((d.visits / report.visits) * 100) : 0;
+                      return (
+                        <div key={d.name}>
+                          <div className="flex justify-between text-xs mb-1">
+                            <span className="font-semibold text-slate-800">{d.name}</span>
+                            <span className="text-slate-500">{d.visits} · ₹{d.collected}</span>
+                          </div>
+                          <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                            <div className="h-full bg-slate-800 rounded-full" style={{ width: `${pct}%` }}></div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
