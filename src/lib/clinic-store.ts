@@ -106,6 +106,19 @@ export type PatientRow = {
   updated_at: string;
 };
 
+export type MessageLogRow = {
+  id: string;
+  clinic_id: string;
+  patient_id: string | null;
+  visit_id: string | null;
+  template: string;
+  lang: string;
+  phone: string;
+  body: string;
+  sent_by: string | null;
+  created_at: string;
+};
+
 export type Session = {
   userId: string;
   email: string;
@@ -268,6 +281,22 @@ export type ClinicStore = {
   searchPatients(clinicId: string, term: string): Promise<PatientRow[]>;
   /** Every patient of the clinic, most recently seen first (capped). */
   listPatients(clinicId: string): Promise<PatientRow[]>;
+
+  /**
+   * Record that a message was handed to WhatsApp. Fire-and-forget: a logging
+   * failure must never stop the message the patient is waiting for.
+   */
+  logMessage(input: {
+    clinicId: string;
+    patientId?: string | null;
+    visitId?: string | null;
+    template: string;
+    lang: string;
+    phone: string;
+    body: string;
+  }): Promise<void>;
+  /** Most recent messages first, for the "was this patient reminded?" list. */
+  loadMessageLog(clinicId: string, limit?: number): Promise<MessageLogRow[]>;
   createVisit(
     clinicId: string,
     input: {
@@ -671,6 +700,36 @@ export function createClinicStore(): ClinicStore | null {
         return [];
       }
       return (data ?? []) as PatientRow[];
+    },
+
+    async logMessage(input) {
+      const { data: userData } = await db.auth.getUser();
+      const { error } = await db.from('message_log').insert({
+        clinic_id: input.clinicId,
+        patient_id: input.patientId ?? null,
+        visit_id: input.visitId ?? null,
+        template: input.template,
+        lang: input.lang,
+        phone: input.phone,
+        body: input.body,
+        sent_by: userData.user?.id ?? null,
+      });
+      // Never surface this to the desk: the message is already on its way.
+      if (error) console.error('[clinicos] logMessage', error.message);
+    },
+
+    async loadMessageLog(clinicId, limit = 100) {
+      const { data, error } = await db
+        .from('message_log')
+        .select('id,clinic_id,patient_id,visit_id,template,lang,phone,body,sent_by,created_at')
+        .eq('clinic_id', clinicId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (error) {
+        console.error('[clinicos] loadMessageLog', error.message);
+        return [];
+      }
+      return (data ?? []) as MessageLogRow[];
     },
 
     async createVisit(clinicId, input) {

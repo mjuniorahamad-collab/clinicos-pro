@@ -10,13 +10,14 @@ import {
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useClinicData } from '../lib/useClinicData';
-import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
+import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type MessageLogRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import MessageComposer from '@/components/MessageComposer';
 import { COUNCILS, regNoPlaceholder } from '@/lib/councils';
 import {
   LANG_LABEL,
+  MESSAGE_TEMPLATES,
   suggestTemplates,
   type MessageContext,
   type MessageLang,
@@ -214,6 +215,10 @@ export default function ClinicOSPro() {
    * search in the token form, and the patient history panel.
    */
   const [patients, setPatients] = useState<PatientRow[]>([]);
+  /** Recent sends, so the desk can answer "did we already remind them?". */
+  const [messageLog, setMessageLog] = useState<MessageLogRow[]>([]);
+  /** Index of the follow-up currently queued in the bulk send run. */
+  const [bulkIndex, setBulkIndex] = useState<number | null>(null);
   /** Repeat-patient lookup inside the token modal. */
   const [patientQuery, setPatientQuery] = useState('');
   const [patientMatches, setPatientMatches] = useState<PatientRow[]>([]);
@@ -341,6 +346,7 @@ export default function ClinicOSPro() {
     // repeat-patient search); a failure leaves it empty rather than blocking.
     if (store && data.clinicId) {
       void store.listPatients(data.clinicId).then(setPatients);
+      void store.loadMessageLog(data.clinicId).then(setMessageLog);
     }
     setVisits(data.visits.map(mapVisit));
     setExpenses(data.expenses.map(mapExpense));
@@ -738,6 +744,46 @@ export default function ClinicOSPro() {
     };
   };
 
+  /**
+   * Remember what was handed to WhatsApp. Logging never blocks or fails the
+   * send — the message is already open in the patient's chat by then.
+   */
+  const logSent = (args: {
+    text: string;
+    lang: MessageLang;
+    kind: MessageTemplateId;
+    phone: string;
+    visit?: Visit | null;
+    patient?: PatientRow | null;
+  }) => {
+    if (!store || !data.clinicId) return;
+    void store.logMessage({
+      clinicId: data.clinicId,
+      patientId: args.visit?.patientId || args.patient?.id || null,
+      visitId: args.visit?.id ?? null,
+      template: args.kind,
+      lang: args.lang,
+      phone: args.phone,
+      body: args.text,
+    });
+    // Optimistic: the new row appears in the log without a refetch.
+    setMessageLog(prev => [
+      {
+        id: `local-${Date.now()}`,
+        clinic_id: data.clinicId!,
+        patient_id: args.visit?.patientId || args.patient?.id || null,
+        visit_id: args.visit?.id ?? null,
+        template: args.kind,
+        lang: args.lang,
+        phone: args.phone,
+        body: args.text,
+        sent_by: null,
+        created_at: new Date().toISOString(),
+      },
+      ...prev,
+    ]);
+  };
+
   /** The message menu for one visit. Opened by the WhatsApp button. */
   const [messageFor, setMessageFor] = useState<Visit | null>(null);
   /** Which ready-made message is previewed inside that menu. */
@@ -798,6 +844,52 @@ export default function ClinicOSPro() {
   const myOwnVisitIds = actingRole === 'owner'
     ? undefined
     : new Set(visits.filter(v => v.doctorId === actingRole).map(v => v.id));
+  /**
+   * "Already reminded today?" — a patient counts as reminded when a
+   * follow-up-due message was logged for their visit (or their number) today.
+   * The bulk send uses this so one click cannot nag the same person twice.
+   */
+  const remindedToday = (v: Visit) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const digits = v.phone.replace(/\D/g, '');
+    return messageLog.some(
+      m =>
+        m.created_at.slice(0, 10) === today &&
+        (m.template === 'follow-up-due' || m.template === 'follow-up-tomorrow') &&
+        (m.visit_id === v.id || (digits && m.phone.replace(/\D/g, '') === digits))
+    );
+  };
+
+  /** Follow-ups still to be sent today, scoped to the desk in use. */
+  const pendingReminders = filteredVisits.filter(v => v.followUp && !remindedToday(v));
+
+  /**
+   * Bulk send. WhatsApp links must be opened one at a time or the browser blocks
+   * them, so this walks the list with the composer and remembers where it is.
+   */
+  const startBulkReminders = () => {
+    if (pendingReminders.length === 0) {
+      setBanner({ tone: 'ok', text: 'Every follow-up has already been reminded today.' });
+      return;
+    }
+    setBulkIndex(0);
+    openMessageMenu(pendingReminders[0], 'follow-up-due');
+  };
+
+  const advanceBulk = () => {
+    if (bulkIndex === null) return;
+    const next = bulkIndex + 1;
+    const remaining = pendingReminders[next];
+    if (!remaining) {
+      setBulkIndex(null);
+      setMessageFor(null);
+      setBanner({ tone: 'ok', text: 'Follow-up reminders sent. The list below is updated.' });
+      return;
+    }
+    setBulkIndex(next);
+    openMessageMenu(remaining, 'follow-up-due');
+  };
+
   /** Minors still waiting without a recorded guardian — a consent risk, not an error. */
   const minorsWithoutGuardian = visits.filter(
     v =>
@@ -1902,6 +1994,16 @@ export default function ClinicOSPro() {
                     Send 1-click WhatsApp reminders or re-book returning patients into today&apos;s queue.
                   </p>
                 </div>
+                <button
+                  onClick={startBulkReminders}
+                  disabled={pendingReminders.length === 0}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  {pendingReminders.length === 0
+                    ? 'All reminded today'
+                    : `Remind all (${pendingReminders.length})`}
+                </button>
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -1926,6 +2028,11 @@ export default function ClinicOSPro() {
                               {v.phone} · {doc?.name} ({doc?.specialty})
                             </div>
                             {v.notes && <div className="text-xs text-slate-400 mt-1 truncate max-w-md">{v.notes}</div>}
+                            {remindedToday(v) && (
+                              <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                                <CheckCircle2 className="w-3 h-3" /> Reminded today
+                              </div>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-2">
@@ -1942,6 +2049,46 @@ export default function ClinicOSPro() {
                               <Plus className="w-3.5 h-3.5" /> Re-Book Token
                             </button>
                           </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* WHAT WAS ACTUALLY SENT — the answer to "did we remind them?". */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                  <h3 className="font-bold text-slate-900 text-sm">Recent messages</h3>
+                  <span className="text-xs text-slate-400">{messageLog.length}</span>
+                </div>
+                {messageLog.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-slate-400">
+                    Nothing sent yet. Every WhatsApp message the desk sends is recorded here.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                    {messageLog.slice(0, 25).map(m => {
+                      const visit = visits.find(v => v.id === m.visit_id);
+                      const patient = patients.find(p => p.id === m.patient_id);
+                      return (
+                        <div key={m.id} className="px-4 py-2.5 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900">
+                              {visit?.name || patient?.name || m.phone}
+                              <span className="ml-2 font-normal text-slate-400">
+                                {MESSAGE_TEMPLATES.find(t => t.id === m.template)?.label || m.template}
+                                {m.lang === 'hi' ? ' · हिंदी' : ' · English'}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate max-w-md">{m.body.split('\n')[0]}</p>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-slate-400">
+                            {new Date(m.created_at).toLocaleTimeString('en-IN', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
                         </div>
                       );
                     })}
@@ -3027,7 +3174,30 @@ export default function ClinicOSPro() {
           context={messageContext(messageFor)}
           initialKind={messageKind}
           defaultLang={clinic.messageLang}
-          onClose={() => setMessageFor(null)}
+          onSent={(text, lang, kind) =>
+            logSent({
+              text,
+              lang,
+              kind,
+              phone:
+                messageFor.guardianPhone && minorBand(messageFor.age)
+                  ? messageFor.guardianPhone
+                  : messageFor.phone,
+              visit: messageFor,
+            })
+          }
+          nextLabel={
+            bulkIndex !== null && pendingReminders[bulkIndex + 1]
+              ? `Next: ${pendingReminders[bulkIndex + 1].name}`
+              : bulkIndex !== null
+                ? 'Done'
+                : undefined
+          }
+          onNext={bulkIndex !== null ? advanceBulk : undefined}
+          onClose={() => {
+            setMessageFor(null);
+            setBulkIndex(null);
+          }}
         />
       )}
       {patientMessage && (
@@ -3036,6 +3206,9 @@ export default function ClinicOSPro() {
           title={patientMessage.name}
           context={patientMessageContext(patientMessage)}
           defaultLang={clinic.messageLang}
+          onSent={(text, lang, kind) =>
+            logSent({ text, lang, kind, phone: patientMessage.phone, patient: patientMessage })
+          }
           onClose={() => setPatientMessage(null)}
         />
       )}
