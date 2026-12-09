@@ -362,7 +362,11 @@ export type ClinicStore = {
   updateVisit(id: string, patch: Record<string, unknown>): Promise<{ error?: string }>;
   deleteVisit(id: string): Promise<{ error?: string }>;
 
-  loadExpenses(clinicId: string, date?: string): Promise<{ rows: ExpenseRow[]; error?: string }>;
+  loadExpenses(
+    clinicId: string,
+    date?: string,
+    options?: { includeFinancials?: boolean }
+  ): Promise<{ rows: ExpenseRow[]; error?: string }>;
   addExpense(
     clinicId: string,
     input: { title: string; amount: number; category: string }
@@ -925,7 +929,16 @@ export function createClinicStore(): ClinicStore | null {
     },
 
     /* --------------------------------------------------------- expenses */
-    async loadExpenses(clinicId, date) {
+    /**
+     * Expenses, or nothing when the caller has no business seeing them.
+     *
+     * The cash register is a front-desk job, so the receptionist sees what the
+     * clinic paid out. A doctor's desk is not, so `includeFinancials: false`
+     * skips the query entirely — the rows never reach their screen, so no
+     * conditional render can leak them by accident.
+     */
+    async loadExpenses(clinicId, date, options) {
+      if (options?.includeFinancials === false) return { rows: [] };
       const { data, error } = await db
         .from('expenses')
         .select('id,clinic_id,title,amount,category,expense_date,created_at')

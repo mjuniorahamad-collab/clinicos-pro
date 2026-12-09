@@ -29,7 +29,13 @@ export type ClinicData = {
   error: string | null;
   clearError: () => void;
   conn: SyncState;
-  refresh: () => Promise<void>;
+  /**
+   * Reload the feed. `includeFinancials: false` skips the clinic's expense book
+   * for desks that must not see it (a doctor's).
+   */
+  refresh: (options?: { includeFinancials?: boolean }) => Promise<void>;
+  /** Financial rows are only present when the last refresh asked for them. */
+  financialsLoaded: boolean;
   reloadClinics: () => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -52,6 +58,13 @@ export function useClinicData(): ClinicData {
   const [members, setMembers] = useState<ClinicMemberRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [conn, setConn] = useState<SyncState>('connecting');
+  const [financialsLoaded, setFinancialsLoaded] = useState(true);
+  /**
+   * Whether the caller may see clinic expenses. Kept in a ref so the realtime
+   * refresh path (which has no arguments) uses the last decision instead of
+   * silently loading money again.
+   */
+  const includeFinancialsRef = useRef(true);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* ------------------------------------------------------------- clinics */
@@ -81,14 +94,19 @@ export function useClinicData(): ClinicData {
       : clinics[0]?.id ?? null;
 
   /* --------------------------------------------------------------- data */
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options?: { includeFinancials?: boolean }) => {
     if (!store || !activeClinicId) return;
+    if (options?.includeFinancials !== undefined) {
+      includeFinancialsRef.current = options.includeFinancials;
+    }
+    const includeFinancials = includeFinancialsRef.current;
     const [nextDoctors, nextVisits, nextExpenses, nextMembers] = await Promise.all([
       store.loadDoctors(activeClinicId),
       store.loadVisits(activeClinicId),
-      store.loadExpenses(activeClinicId),
+      store.loadExpenses(activeClinicId, undefined, { includeFinancials }),
       store.listMembers(activeClinicId),
     ]);
+    setFinancialsLoaded(includeFinancials);
     setDoctors(nextDoctors);
     setVisits(nextVisits);
     setExpenses(nextExpenses.rows);
@@ -187,6 +205,7 @@ export function useClinicData(): ClinicData {
     error,
     clearError,
     conn,
+    financialsLoaded,
     refresh,
     reloadClinics: async () => {
       await loadClinics();
