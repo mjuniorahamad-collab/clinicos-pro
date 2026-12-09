@@ -6,11 +6,11 @@ import {
   CheckCircle2, PauseCircle, FileText, TrendingUp,
   Search, UserCheck, Settings, Printer, MessageCircle, Download,
   X, Menu, Receipt, UserPlus, Building2, ShieldCheck, Sun, Moon, Bell,
-  LogOut, Wifi, WifiOff, Loader2, AlertTriangle
+  LogOut, Wifi, WifiOff, Loader2, AlertTriangle, CalendarDays, Clock
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useClinicData } from '../lib/useClinicData';
-import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type ExpenseRow, type MessageLogRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
+import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type AppointmentRow, type ExpenseRow, type MessageLogRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import MessageComposer from '@/components/MessageComposer';
@@ -166,7 +166,7 @@ const DEFAULT_CLINIC = {
 
 const LAB_OPTIONS = ['CBC', 'Blood Sugar', 'X-Ray', 'Urine R/M', 'Lipid Profile', 'ECG'];
 
-type NavTab = 'dashboard' | 'queue' | 'followups' | 'patients' | 'billing' | 'doctors' | 'settings';
+type NavTab = 'dashboard' | 'queue' | 'appointments' | 'followups' | 'patients' | 'billing' | 'doctors' | 'settings';
 
 export default function ClinicOSPro() {
   const data = useClinicData();
@@ -219,6 +219,15 @@ export default function ClinicOSPro() {
   const [messageLog, setMessageLog] = useState<MessageLogRow[]>([]);
   /** Index of the follow-up currently queued in the bulk send run. */
   const [bulkIndex, setBulkIndex] = useState<number | null>(null);
+  /** Diary for the day being viewed (ISO date, IST). */
+  const [apptDate, setApptDate] = useState(() => {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  });
+  const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
+  const [newAppt, setNewAppt] = useState({
+    patientName: '', phone: '', time: '10:00', note: '', doctorId: '', appointmentPatientId: '' as string,
+  });
   /** Repeat-patient lookup inside the token modal. */
   const [patientQuery, setPatientQuery] = useState('');
   const [patientMatches, setPatientMatches] = useState<PatientRow[]>([]);
@@ -354,6 +363,21 @@ export default function ClinicOSPro() {
     // part of what this hydrate depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.clinic, data.doctors, data.visits, data.expenses, patients.length]);
+
+  // The diary is per day: reload whenever the day or the clinic changes.
+  useEffect(() => {
+    if (!store || !data.clinicId) return;
+    let alive = true;
+    const id = setTimeout(() => {
+      void store.loadAppointments(data.clinicId!, apptDate).then(rows => {
+        if (alive) setAppointments(rows);
+      });
+    }, 0);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
+  }, [store, data.clinicId, apptDate]);
 
   // Hydrate UI state from the live feed (deferred: syncing inside the effect
   // body would cascade renders).
@@ -916,9 +940,93 @@ export default function ClinicOSPro() {
     return doctors[0]?.id ?? null;
   };
 
+  /** Reload the diary for the day being viewed. */
+  const refreshAppointments = async () => {
+    if (!store || !data.clinicId) return;
+    setAppointments(await store.loadAppointments(data.clinicId, apptDate));
+  };
+
+  /**
+   * Book a slot. Nothing is reserved as a token yet — the token is issued when
+   * the patient actually arrives, which is how an OPD runs.
+   */
+  const bookAppointment = async () => {
+    if (!store || !data.clinicId) return;
+    const doctorId = newAppt.doctorId || bookingDoctorId();
+    if (!doctorId || !UUID_RE.test(doctorId)) {
+      notify('Pick the doctor this appointment is with.');
+      return;
+    }
+    if (!newAppt.patientName.trim() || newAppt.phone.replace(/\D/g, '').length < 10) {
+      notify('A name and a 10-digit phone number are needed to book.');
+      return;
+    }
+    if (!newAppt.time) {
+      notify('Pick a time for the appointment.');
+      return;
+    }
+    const { error } = await store.addAppointment(data.clinicId, {
+      doctorId,
+      patientId: newAppt.appointmentPatientId || null,
+      date: apptDate,
+      time: newAppt.time,
+      patientName: newAppt.patientName.trim(),
+      phone: newAppt.phone.trim(),
+      note: newAppt.note,
+    });
+    if (error) {
+      notify(error);
+      return;
+    }
+    setNewAppt({ patientName: '', phone: '', time: '10:00', note: '', doctorId: '', appointmentPatientId: '' });
+    await refreshAppointments();
+    setBanner({ tone: 'ok', text: 'Appointment booked. Send the confirmation from its row.' });
+  };
+
+  /**
+   * The patient arrived: raise the token through the normal path and link the
+   * appointment to it, so the diary shows who actually turned up.
+   */
+  const checkInAppointment = async (appt: AppointmentRow) => {
+    if (!store || !data.clinicId) return;
+    const doctorId = appt.doctor_id && UUID_RE.test(appt.doctor_id) ? appt.doctor_id : bookingDoctorId();
+    if (!doctorId) {
+      notify('Add a doctor before checking patients in.');
+      return;
+    }
+    const doc = doctors.find(d => d.id === doctorId);
+    const { patient } = await store.ensurePatient(data.clinicId, {
+      name: appt.patient_name,
+      phone: appt.phone,
+    });
+    const { error, visit } = await store.createVisit(data.clinicId, {
+      doctorId,
+      patientName: appt.patient_name,
+      phone: appt.phone,
+      age: '-',
+      gender: '',
+      slot: appt.scheduled_time || 'Walk-in',
+      fee: doc ? doc.fee : 300,
+      paid: false,
+      paymentMode: 'Pending',
+      bp: '', temp: '', weight: '', spo2: '', notes: appt.note,
+      patientId: patient?.id,
+      patientNo: patient?.patient_no,
+    });
+    if (error) {
+      notify(error);
+      return;
+    }
+    if (visit) await store.updateAppointment(appt.id, { status: 'arrived', visitId: visit.id });
+    await data.refresh();
+    await refreshAppointments();
+    setBanner({ tone: 'ok', text: `${appt.patient_name} checked in — token raised.` });
+  };
+
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; ownerOnly?: boolean }[] = [
     { id: 'dashboard', label: 'Owner Dashboard', icon: <LayoutDashboard className="w-4 h-4" />, ownerOnly: true },
     { id: 'queue', label: 'OPD Queue', icon: <Stethoscope className="w-4 h-4" /> },
+    { id: 'appointments', label: 'Appointments', icon: <CalendarDays className="w-4 h-4" /> },
     { id: 'followups', label: 'Follow-ups', icon: <Bell className="w-4 h-4" /> },
     { id: 'patients', label: 'Patients', icon: <Users className="w-4 h-4" /> },
     { id: 'billing', label: 'Billing & Accounts', icon: <Receipt className="w-4 h-4" />, ownerOnly: true },
@@ -1220,6 +1328,7 @@ export default function ClinicOSPro() {
               <h2 className="font-bold text-slate-900 text-lg capitalize">
                 {activeTab === 'dashboard' ? 'Owner Command Center' :
                  activeTab === 'queue' ? (actingRole === 'owner' ? 'Live OPD Queue' : actingRole === 'reception' ? 'Reception Front Desk' : `${activeDoc?.name}'s Desk`) :
+                 activeTab === 'appointments' ? 'Appointments' :
                  activeTab === 'followups' ? 'Follow-up Reminders' :
                  activeTab === 'patients' ? 'Patient Directory' :
                  activeTab === 'billing' ? 'Billing & Accounts' :
@@ -1982,6 +2091,257 @@ export default function ClinicOSPro() {
           )}
 
           {/* TAB 2B: FOLLOW-UPS & REPEAT VISIT AUTOMATION */}
+          {activeTab === 'appointments' && (
+            <div className="space-y-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                    <CalendarDays className="w-4 h-4 text-blue-600" /> Diary
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Book a slot now, raise the token when the patient actually arrives.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      const d = new Date(`${apptDate}T00:00:00`);
+                      d.setDate(d.getDate() - 1);
+                      setApptDate(d.toISOString().slice(0, 10));
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600"
+                  >
+                    ←
+                  </button>
+                  <input
+                    type="date"
+                    value={apptDate}
+                    onChange={e => setApptDate(e.target.value)}
+                    className="px-3 py-1.5 border border-slate-200 rounded-xl text-sm"
+                  />
+                  <button
+                    onClick={() => {
+                      const d = new Date(`${apptDate}T00:00:00`);
+                      d.setDate(d.getDate() + 1);
+                      setApptDate(d.toISOString().slice(0, 10));
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600"
+                  >
+                    →
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] gap-4 items-start">
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                    <h3 className="font-bold text-slate-900 text-sm">
+                      {new Date(`${apptDate}T00:00:00`).toLocaleDateString('en-IN', {
+                        weekday: 'long',
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </h3>
+                    <span className="text-xs text-slate-400">{appointments.length} booked</span>
+                  </div>
+                  {appointments.length === 0 ? (
+                    <p className="p-8 text-center text-xs text-slate-400">
+                      Nothing booked for this day.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {appointments.map(a => {
+                        const doc = doctors.find(d => d.id === a.doctor_id);
+                        return (
+                          <div key={a.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-14 shrink-0 text-center rounded-lg bg-slate-100 py-1">
+                                <Clock className="w-3 h-3 mx-auto text-slate-400" />
+                                <span className="block text-[11px] font-bold text-slate-700">
+                                  {a.scheduled_time || '—'}
+                                </span>
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-slate-900 truncate">
+                                  {a.patient_name}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {a.phone}{doc ? ` · ${doc.name}` : ''}
+                                  {a.note ? ` · ${a.note}` : ''}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              {a.status === 'booked' ? (
+                                <>
+                                  <button
+                                    onClick={() => void checkInAppointment(a)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold"
+                                  >
+                                    Check in
+                                  </button>
+                                  <button
+                                    onClick={() =>
+                                      openMessageMenu(
+                                        {
+                                          id: a.id,
+                                          token: 0,
+                                          name: a.patient_name,
+                                          phone: a.phone,
+                                          age: '',
+                                          gender: '',
+                                          doctorId: a.doctor_id ?? '',
+                                          slot: a.scheduled_time,
+                                          status: 'waiting',
+                                          fee: doc?.fee ?? 0,
+                                          paymentMode: 'Pending',
+                                          paid: false,
+                                          bp: '', temp: '', weight: '', spo2: '',
+                                          address: '', abhaId: '',
+                                          patientId: a.patient_id ?? '',
+                                          patientNo: null,
+                                          uhid: patients.find(p => p.id === a.patient_id)?.uhid ?? '',
+                                          guardianName: '', guardianRelation: '', guardianPhone: '',
+                                          guardianIdSeen: false,
+                                          notes: a.note,
+                                          complaint: '', diagnosis: '', allergies: '',
+                                          rx: [], labs: [], followUp: '', followUpDate: '',
+                                          date: a.scheduled_date, history: [],
+                                        },
+                                        'appointment-confirmed'
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                                  >
+                                    Send confirmation
+                                  </button>
+                                  <button
+                                    onClick={async () => {
+                                      if (!store) return;
+                                      await store.updateAppointment(a.id, { status: 'cancelled' });
+                                      await refreshAppointments();
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  a.status === 'arrived' ? 'bg-emerald-100 text-emerald-700' :
+                                  a.status === 'no_show' ? 'bg-amber-100 text-amber-700' :
+                                  'bg-slate-200 text-slate-600'
+                                }`}>
+                                  {a.status === 'arrived' ? 'Checked in' : a.status === 'no_show' ? 'No show' : 'Cancelled'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* BOOK A SLOT */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-2.5">
+                  <h3 className="font-bold text-slate-900 text-sm">Book a slot</h3>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      value={newAppt.patientName}
+                      onChange={async e => {
+                        const term = e.target.value;
+                        setNewAppt(prev => ({ ...prev, patientName: term, appointmentPatientId: '' }));
+                        if (!store || !data.clinicId || term.trim().length < 2) {
+                          setPatientMatches([]);
+                          return;
+                        }
+                        setPatientMatches(await store.searchPatients(data.clinicId, term));
+                      }}
+                      placeholder="Patient name (or search a returning one)"
+                      className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                    {patientMatches.length > 0 && !newAppt.appointmentPatientId && (
+                      <div className="absolute z-10 mt-1 w-full rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-lg max-h-48 overflow-y-auto">
+                        {patientMatches.map(p => (
+                          <button
+                            key={p.id}
+                            onClick={() => {
+                              setNewAppt(prev => ({
+                                ...prev,
+                                patientName: p.name,
+                                phone: p.phone,
+                                appointmentPatientId: p.id,
+                              }));
+                              setPatientMatches([]);
+                            }}
+                            className="w-full text-left px-3 py-2 hover:bg-slate-50"
+                          >
+                            <span className="block text-xs font-semibold text-slate-900">
+                              {p.name} <span className="font-normal text-slate-400">· {p.uhid}</span>
+                            </span>
+                            <span className="block text-[11px] text-slate-500">{p.phone}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    type="tel"
+                    value={newAppt.phone}
+                    onChange={e => setNewAppt({ ...newAppt, phone: e.target.value })}
+                    placeholder="Phone (10 digits)"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                  />
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="time"
+                      value={newAppt.time}
+                      onChange={e => setNewAppt({ ...newAppt, time: e.target.value })}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                    {doctors.length === 1 ? (
+                      <div className="px-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50 text-slate-700 truncate">
+                        {doctors[0].name}
+                      </div>
+                    ) : (
+                      <select
+                        value={newAppt.doctorId || bookingDoctorId() || ''}
+                        onChange={e => setNewAppt({ ...newAppt, doctorId: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                      >
+                        {doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                      </select>
+                    )}
+                  </div>
+
+                  <input
+                    value={newAppt.note}
+                    onChange={e => setNewAppt({ ...newAppt, note: e.target.value })}
+                    placeholder="Reason (optional)"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                  />
+
+                  <button
+                    onClick={() => void bookAppointment()}
+                    className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold"
+                  >
+                    Book appointment
+                  </button>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    One doctor cannot be booked twice at the same time. The token is issued at
+                    check-in, so the queue stays a record of who actually came.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'followups' && (
             <div className="space-y-4">
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">

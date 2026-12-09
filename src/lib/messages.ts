@@ -51,6 +51,9 @@ export type MessageContext = {
   allergies?: string;
   /** Remaining amount the patient owes the clinic. */
   pendingAmount?: number;
+  /** Booked appointment: ISO date and "HH:MM" time. */
+  appointmentDate?: string;
+  appointmentTime?: string;
 };
 
 export type MessageTemplateId =
@@ -64,7 +67,8 @@ export type MessageTemplateId =
   | 'payment-pending'
   | 'payment-receipt'
   | 'review'
-  | 'lab-results';
+  | 'lab-results'
+  | 'appointment-confirmed';
 
 export type MessageTemplate = {
   id: MessageTemplateId;
@@ -472,6 +476,49 @@ export const MESSAGE_TEMPLATES: MessageTemplate[] = [
         ),
         signature(ctx),
       ].join('\n\n'),
+  },
+  {
+    id: 'appointment-confirmed',
+    label: 'Appointment booked',
+    hint: 'A slot was booked — gives the day, the time and what to bring.',
+    applies: (ctx) => Boolean(clean(ctx.appointmentDate)),
+    build: (ctx, lang) => {
+      const when = prettyDate(ctx.appointmentDate, lang);
+      const time = clean(ctx.appointmentTime);
+      const slot = [when, time].filter(Boolean).join(', ');
+      const lines = [
+        greeting(ctx, lang),
+        t(
+          lang,
+          `Your appointment${clean(ctx.doctorName) ? ` with ${clean(ctx.doctorName)}` : ''} is booked for ${slot}.`,
+          `${clean(ctx.doctorName) ? `${clean(ctx.doctorName)} के साथ ` : ''}आपका अपॉइंटमेंट ${slot} पर बुक हो गया है।`
+        ),
+      ];
+      if (ctx.fee) {
+        lines.push(
+          t(
+            lang,
+            `Consultation fee: ${inr(ctx.fee)}. Please arrive 10 minutes early.`,
+            `परामर्श फीस: ${inr(ctx.fee)}। कृपया 10 मिनट पहले पहुँच जाएँ।`
+          )
+        );
+      } else {
+        lines.push(
+          t(lang, 'Please arrive 10 minutes early.', 'कृपया 10 मिनट पहले पहुँच जाएँ।')
+        );
+      }
+      lines.push(
+        t(
+          lang,
+          'Bring any previous prescriptions and reports. If you cannot come, reply so the slot can be given to someone else.',
+          'अपने पुराने पर्चे और रिपोर्ट साथ लाइए। अगर आप नहीं आ सकते, तो जवाब दें — वह समय किसी और मरीज़ को दिया जा सके।'
+        )
+      );
+      const id = uhidLine(ctx, lang).trim();
+      if (id) lines.push(id);
+      lines.push(signature(ctx));
+      return lines.filter(Boolean).join('\n\n');
+    },
   },
   {
     id: 'lab-results',

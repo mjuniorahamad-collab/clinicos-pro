@@ -106,6 +106,22 @@ export type PatientRow = {
   updated_at: string;
 };
 
+export type AppointmentRow = {
+  id: string;
+  clinic_id: string;
+  patient_id: string | null;
+  doctor_id: string | null;
+  scheduled_date: string;
+  /** "09:30" in clinic local time. */
+  scheduled_time: string;
+  patient_name: string;
+  phone: string;
+  note: string;
+  status: 'booked' | 'arrived' | 'cancelled' | 'no_show';
+  visit_id: string | null;
+  created_at: string;
+};
+
 export type MessageLogRow = {
   id: string;
   clinic_id: string;
@@ -297,6 +313,25 @@ export type ClinicStore = {
   }): Promise<void>;
   /** Most recent messages first, for the "was this patient reminded?" list. */
   loadMessageLog(clinicId: string, limit?: number): Promise<MessageLogRow[]>;
+
+  /** Appointments for one day (defaults to today in IST). */
+  loadAppointments(clinicId: string, date?: string): Promise<AppointmentRow[]>;
+  addAppointment(
+    clinicId: string,
+    input: {
+      doctorId: string;
+      patientId?: string | null;
+      date: string;
+      time: string;
+      patientName: string;
+      phone: string;
+      note?: string;
+    }
+  ): Promise<{ error?: string; appointment?: AppointmentRow }>;
+  updateAppointment(
+    id: string,
+    patch: { status?: AppointmentRow['status']; visitId?: string | null; date?: string; time?: string }
+  ): Promise<{ error?: string }>;
   createVisit(
     clinicId: string,
     input: {
@@ -730,6 +765,60 @@ export function createClinicStore(): ClinicStore | null {
         return [];
       }
       return (data ?? []) as MessageLogRow[];
+    },
+
+    async loadAppointments(clinicId, date) {
+      const { data, error } = await db
+        .from('appointments')
+        .select(
+          'id,clinic_id,patient_id,doctor_id,scheduled_date,scheduled_time,patient_name,phone,note,status,visit_id,created_at'
+        )
+        .eq('clinic_id', clinicId)
+        .eq('scheduled_date', date ?? todayISO())
+        .order('scheduled_time', { ascending: true });
+      if (error) {
+        console.error('[clinicos] loadAppointments', error.message);
+        return [];
+      }
+      return (data ?? []) as AppointmentRow[];
+    },
+
+    async addAppointment(clinicId, input) {
+      const { data: userData } = await db.auth.getUser();
+      const { data, error } = await db
+        .from('appointments')
+        .insert({
+          clinic_id: clinicId,
+          doctor_id: input.doctorId,
+          patient_id: input.patientId ?? null,
+          scheduled_date: input.date,
+          scheduled_time: input.time,
+          patient_name: input.patientName,
+          phone: input.phone,
+          note: input.note ?? '',
+          status: 'booked',
+          created_by: userData.user?.id ?? null,
+        })
+        .select()
+        .single();
+      if (error) {
+        // The unique index is the only realistic failure: the slot is taken.
+        if (error.code === '23505') {
+          return { error: 'That time is already booked for this doctor. Please pick another.' };
+        }
+        return { error: friendlyDbError(error.message) };
+      }
+      return { appointment: data as AppointmentRow };
+    },
+
+    async updateAppointment(id, patch) {
+      const payload: Record<string, unknown> = {};
+      if (patch.status !== undefined) payload.status = patch.status;
+      if (patch.visitId !== undefined) payload.visit_id = patch.visitId;
+      if (patch.date !== undefined) payload.scheduled_date = patch.date;
+      if (patch.time !== undefined) payload.scheduled_time = patch.time;
+      const { error } = await db.from('appointments').update(payload).eq('id', id);
+      return error ? { error: friendlyDbError(error.message) } : {};
     },
 
     async createVisit(clinicId, input) {

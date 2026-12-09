@@ -49,6 +49,34 @@ create table if not exists public.patients (
   constraint patients_clinic_phone_no_key unique (clinic_id, phone_digits, patient_no)
 );
 
+-- A booked slot for a future visit. The token is raised only on arrival.
+create table if not exists public.appointments (
+  id uuid primary key default gen_random_uuid(),
+  clinic_id uuid not null references public.clinics(id) on delete cascade,
+  patient_id uuid references public.patients(id) on delete set null,
+  doctor_id uuid references public.doctors(id) on delete set null,
+  scheduled_date date not null,
+  scheduled_time text not null default '',
+  patient_name text not null default '',
+  phone text not null default '',
+  note text not null default '',
+  status text not null default 'booked',
+  visit_id uuid references public.visits(id) on delete set null,
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint appointments_status_check check (status in ('booked', 'arrived', 'cancelled', 'no_show'))
+);
+
+create index if not exists appointments_clinic_date_idx
+  on public.appointments (clinic_id, scheduled_date, scheduled_time);
+create index if not exists appointments_doctor_date_idx
+  on public.appointments (doctor_id, scheduled_date);
+-- One doctor, one time, one appointment.
+create unique index if not exists appointments_unique_slot
+  on public.appointments (doctor_id, scheduled_date, scheduled_time)
+  where status in ('booked', 'arrived');
+
 -- Proof of send: one row per message handed to WhatsApp (insert-only log).
 create table if not exists public.message_log (
   id uuid primary key default gen_random_uuid(),
@@ -188,6 +216,14 @@ create policy clinic_members_insert_owner on public.clinic_members for insert to
 
 drop policy if exists clinic_members_delete_owner on public.clinic_members;
 create policy clinic_members_delete_owner on public.clinic_members for delete to authenticated using (public.is_clinic_owner(clinic_id) and user_id <> auth.uid());
+
+alter table public.appointments enable row level security;
+drop policy if exists appointments_rw_member on public.appointments;
+create policy appointments_rw_member on public.appointments for all to authenticated
+  using (public.is_clinic_member(clinic_id)) with check (public.is_clinic_member(clinic_id));
+drop trigger if exists appointments_touch_updated_at on public.appointments;
+create trigger appointments_touch_updated_at before update on public.appointments
+  for each row execute function public.touch_updated_at();
 
 alter table public.message_log enable row level security;
 drop policy if exists message_log_read_member on public.message_log;
