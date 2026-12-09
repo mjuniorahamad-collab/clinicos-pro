@@ -212,17 +212,11 @@ export default function ClinicOSPro() {
    * lazy initialiser so the first paint is already correct, and guard
    * localStorage because it throws in private mode / disabled storage.
    */
-  const [darkMode, setDarkMode] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    try {
-      const saved = window.localStorage.getItem('clinicos.theme');
-      if (saved === 'light') return false;
-      if (saved === 'dark') return true;
-    } catch {
-      // Storage unavailable: fall through to the default.
-    }
-    return true;
-  });
+  // Server and first client paint must agree, so the state always starts at the
+  // default (dark). A saved preference is applied in the effect below — reading
+  // localStorage during render would make the server's markup and the client's
+  // first paint disagree and React would drop the tree back to light.
+  const [darkMode, setDarkMode] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
   /**
@@ -603,6 +597,22 @@ export default function ClinicOSPro() {
     // data.refresh is stable per clinic; canSeeMoney is the only thing that changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canSeeMoney, data.clinicId]);
+
+  /**
+   * Apply the remembered theme once, after hydration. Deferred by a microtask so
+   * the effect does not setState on its synchronous path.
+   */
+  useEffect(() => {
+    let saved: string | null = null;
+    try {
+      saved = window.localStorage.getItem('clinicos.theme');
+    } catch {
+      // Storage blocked (private mode): stay on the default.
+    }
+    if (saved !== 'light') return;
+    const id = setTimeout(() => setDarkMode(false), 0);
+    return () => clearTimeout(id);
+  }, []);
 
   /** Surface failures in-place; window.alert was blocking and easy to miss. */
   const notify = (error?: string) => {
