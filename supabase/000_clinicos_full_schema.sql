@@ -49,6 +49,23 @@ create table if not exists public.patients (
   constraint patients_clinic_phone_no_key unique (clinic_id, phone_digits, patient_no)
 );
 
+-- Proof of send: one row per message handed to WhatsApp (insert-only log).
+create table if not exists public.message_log (
+  id uuid primary key default gen_random_uuid(),
+  clinic_id uuid not null references public.clinics(id) on delete cascade,
+  patient_id uuid references public.patients(id) on delete set null,
+  visit_id uuid references public.visits(id) on delete set null,
+  template text not null default '',
+  lang text not null default 'en',
+  phone text not null default '',
+  body text not null default '',
+  sent_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists message_log_clinic_idx on public.message_log (clinic_id, created_at desc);
+create index if not exists message_log_patient_idx on public.message_log (patient_id, created_at desc);
+
 create index if not exists patients_phone_idx on public.patients (clinic_id, phone_digits);
 create index if not exists patients_name_idx on public.patients (clinic_id, lower(name));
 
@@ -171,6 +188,17 @@ create policy clinic_members_insert_owner on public.clinic_members for insert to
 
 drop policy if exists clinic_members_delete_owner on public.clinic_members;
 create policy clinic_members_delete_owner on public.clinic_members for delete to authenticated using (public.is_clinic_owner(clinic_id) and user_id <> auth.uid());
+
+alter table public.message_log enable row level security;
+drop policy if exists message_log_read_member on public.message_log;
+create policy message_log_read_member on public.message_log for select to authenticated
+  using (public.is_clinic_member(clinic_id));
+-- Insert-only: a log that can be edited is not a log.
+drop policy if exists message_log_insert_member on public.message_log;
+create policy message_log_insert_member on public.message_log for insert to authenticated
+  with check (public.is_clinic_member(clinic_id));
+grant select, insert on public.message_log to authenticated;
+revoke update, delete on public.message_log from authenticated;
 
 alter table public.patients enable row level security;
 drop policy if exists patients_rw_member on public.patients;

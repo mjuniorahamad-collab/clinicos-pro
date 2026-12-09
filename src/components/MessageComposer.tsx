@@ -27,6 +27,10 @@ export default function MessageComposer({
   initialKind,
   title,
   defaultLang = 'en',
+  onSent,
+  /** Set during a bulk run: label for the "next patient" button. */
+  nextLabel,
+  onNext,
   onClose,
 }: {
   phone: string;
@@ -36,6 +40,11 @@ export default function MessageComposer({
   defaultLang?: MessageLang;
   /** Patient or guardian name, shown in the header so the desk knows who. */
   title: string;
+  /** Called with the exact text and language once Send is pressed. */
+  onSent?: (text: string, lang: MessageLang, kind: MessageTemplateId) => void;
+  /** Bulk run: `nextLabel` names the next patient, if there is one. */
+  nextLabel?: string;
+  onNext?: () => void;
   onClose: () => void;
 }) {
   const ordered = useMemo(() => suggestTemplates(context), [context]);
@@ -160,11 +169,20 @@ export default function MessageComposer({
             disabled={!text.trim()}
             onClick={() => {
               window.open(waLink(phone, text), '_blank');
+              onSent?.(text, lang, kind);
             }}
             className="flex-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1.5"
           >
             <Send className="w-3.5 h-3.5" /> Send on WhatsApp
           </button>
+          {onNext && (
+            <button
+              onClick={onNext}
+              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              {nextLabel ?? 'Next'}
+            </button>
+          )}
         </div>
       </div>
     </div>
