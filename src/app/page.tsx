@@ -1021,6 +1021,16 @@ export default function ClinicOSPro() {
 
 
   const totalCollected = visits.filter(v => v.paid).reduce((s, v) => s + v.fee, 0);
+  /**
+   * Patients registered since the 1st — the "is the clinic growing?" number an
+   * owner asks without opening the monthly report.
+   */
+  const newThisMonth = useMemo(() => {
+    const now = new Date();
+    const first = new Date(now.getFullYear(), now.getMonth(), 1);
+    return patients.filter(p => p.created_at && new Date(p.created_at) >= first).length;
+  }, [patients]);
+
   const cashTotal = visits.filter(v => v.paid && v.paymentMode === 'Cash').reduce((s, v) => s + v.fee, 0);
   const upiTotal = visits.filter(v => v.paid && v.paymentMode === 'UPI').reduce((s, v) => s + v.fee, 0);
   const pendingTotal = visits.filter(v => !v.paid).reduce((s, v) => s + v.fee, 0);
@@ -2673,7 +2683,12 @@ export default function ClinicOSPro() {
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                   <h3 className="font-bold text-slate-900 text-sm">Registered patients</h3>
-                  <span className="text-xs text-slate-400">{patients.length}</span>
+                  <span className="text-xs text-slate-400">
+                    {patients.length}
+                    {newThisMonth > 0 && (
+                      <span className="ml-2 text-emerald-600 font-semibold">+{newThisMonth} this month</span>
+                    )}
+                  </span>
                 </div>
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500 uppercase">
