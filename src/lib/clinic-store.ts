@@ -38,6 +38,17 @@ export type DoctorRow = {
   updated_at: string | null;
 };
 
+/**
+ * One medicine dispensed. `batch` is not decoration: a Schedule K register is
+ * batch-specific, and without it a recall cannot be traced back to a patient.
+ */
+export type MedicineRow = {
+  name: string;
+  qty: number;
+  unit_price: number;
+  batch?: string;
+};
+
 export type VisitRow = {
   id: string;
   clinic_id: string | null;
@@ -58,6 +69,14 @@ export type VisitRow = {
   spo2: string | null;
   /** Optional at token stage; needed on a medico-legal record. */
   address: string | null;
+  /**
+   * Medicines handed over in the clinic on this visit, recorded as supplied
+   * (Schedule K, Drugs and Cosmetics Rules 1945 — batch and date per patient).
+   * Empty for clinics that only prescribe.
+   */
+  medicines: MedicineRow[] | null;
+  /** Fee for those medicines. Patients pay `fee + medicine_total`. */
+  medicine_total: number | null;
   /** ABHA (Ayushman Bharat Health Account) number, optional. */
   abha_id: string | null;
   /** Parent / adult companion of a patient under 18. */
@@ -177,7 +196,7 @@ export function todayISO(): string {
 }
 
 const VISIT_COLUMNS =
-  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,address,abha_id,guardian_name,guardian_relation,guardian_phone,guardian_id_seen,patient_id,patient_no,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at';
+  'id,clinic_id,token,patient_name,phone,age,gender,doctor_id,slot,status,fee,payment_mode,paid,bp,temp,weight,spo2,address,abha_id,guardian_name,guardian_relation,guardian_phone,guardian_id_seen,patient_id,patient_no,notes,chief_complaint,diagnosis,allergies,rx,labs,history,follow_up,follow_up_date,visit_date,created_at,updated_at,medicines,medicine_total';
 
 const PATIENT_COLUMNS =
   'id,clinic_id,uhid,phone_digits,patient_no,name,age,gender,phone,address,abha_id,guardian_name,guardian_relation,guardian_phone,created_at,updated_at';
@@ -1066,6 +1085,22 @@ export function createClinicStore(): ClinicStore | null {
 
 export function rxFromRow(value: unknown) {
   return asArray<{ medicine: string; dosage: string; days: string }>(value);
+}
+
+/**
+ * Medicine lines as stored. Anything malformed is dropped rather than rendered
+ * as `undefined x NaN` on a bill, and numbers are coerced because JSONB comes
+ * back untyped.
+ */
+export function medicinesFromRow(value: unknown): MedicineRow[] {
+  return asArray<Record<string, unknown>>(value)
+    .map((m) => ({
+      name: String(m.name ?? '').trim(),
+      qty: Number(m.qty) || 0,
+      unit_price: Number(m.unit_price) || 0,
+      batch: String(m.batch ?? '').trim(),
+    }))
+    .filter((m) => m.name && m.qty > 0);
 }
 
 export function labsFromRow(value: unknown) {

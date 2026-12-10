@@ -156,6 +156,10 @@ create table if not exists public.visits (
   rx jsonb default '[]'::jsonb,
   labs jsonb default '[]'::jsonb,
   history jsonb default '[]'::jsonb,
+  -- Medicines dispensed in the clinic ([{name, qty, unit_price, batch}]).
+  -- Schedule K record of supply; empty means the clinic does not dispense.
+  medicines jsonb not null default '[]'::jsonb,
+  medicine_total integer not null default 0,
   follow_up text default '',
   visit_date date not null default ((now() at time zone 'Asia/Kolkata')::date),
   created_at timestamptz not null default now(),
@@ -250,8 +254,10 @@ create policy doctors_rw_member on public.doctors for all to authenticated using
 drop policy if exists visits_rw_member on public.visits;
 create policy visits_rw_member on public.visits for all to authenticated using (public.is_clinic_member(clinic_id)) with check (public.is_clinic_member(clinic_id));
 
+-- Owner only: a doctor's account must not read the clinic's expense book.
 drop policy if exists expenses_select_member on public.expenses;
-create policy expenses_select_member on public.expenses for select to authenticated using (public.is_clinic_member(clinic_id));
+drop policy if exists expenses_select_owner on public.expenses;
+create policy expenses_select_owner on public.expenses for select to authenticated using (public.is_clinic_owner(clinic_id));
 
 drop policy if exists expenses_write_owner on public.expenses;
 create policy expenses_write_owner on public.expenses for all to authenticated using (public.is_clinic_owner(clinic_id)) with check (public.is_clinic_owner(clinic_id));

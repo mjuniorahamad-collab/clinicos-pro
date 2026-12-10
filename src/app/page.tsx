@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useClinicData } from '../lib/useClinicData';
-import { historyFromRow, labsFromRow, rxFromRow, type DoctorRow, type AppointmentRow, type ExpenseRow, type MessageLogRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
+import { historyFromRow, labsFromRow, medicinesFromRow, rxFromRow, type DoctorRow, type AppointmentRow, type ExpenseRow, type MessageLogRow, type PatientRow, type VisitRow } from '../lib/clinic-store';
 import AuthGate from '../components/AuthGate';
 import Onboarding from '../components/Onboarding';
 import MessageComposer from '@/components/MessageComposer';
@@ -62,6 +62,17 @@ interface RxItem {
   medicine: string;
   dosage: string;
   days: string;
+}
+
+/**
+ * A medicine supplied over the counter on this visit. `qty` and `unitPrice` are
+ * what the bill needs; `batch` is what a drug inspector asks for.
+ */
+interface MedicineItem {
+  name: string;
+  qty: number;
+  unitPrice: number;
+  batch: string;
 }
 
 const GENDER_LABEL: Record<string, string> = { M: 'Male', F: 'Female', O: 'Other' };
@@ -142,6 +153,14 @@ interface Visit {
   /** Known drug allergies, or NKDA. Empty means "not asked yet". */
   allergies: string;
   rx: RxItem[];
+  /**
+   * Medicines actually handed over in the clinic, with batch and price.
+   * A prescribed drug is a line on the paper slip; a dispensed drug is a line
+   * on the bill, and Schedule K wants the batch recorded against the patient.
+   */
+  medicines: MedicineItem[];
+  /** Sum of the medicine lines. Patients pay fee + medicineTotal. */
+  medicineTotal: number;
   labs: string[];
   followUp: string;
   followUpDate: string;
@@ -307,6 +326,8 @@ export default function ClinicOSPro() {
     let upi = 0;
     let pending = 0;
     let completed = 0;
+    /** Pharmacy is not consultation income — an accountant must see it apart. */
+    let medicinesTotal = 0;
     const byDoctor = new Map<string, { visits: number; collected: number }>();
     const byDay = new Map<string, number>();
 
@@ -317,20 +338,23 @@ export default function ClinicOSPro() {
         seenPatient.add(key);
         newPatients += 1;
       }
+      // Fee + medicines: what the patient actually owes, matching the bill.
+      const rowTotal = v.fee + (v.medicine_total ?? 0);
+      medicinesTotal += v.medicine_total ?? 0;
       if (v.paid) {
-        collected += v.fee;
+        collected += rowTotal;
         // Stored lowercase in the DB; compared case-insensitively so a manual
         // row typed 'UPI' is not silently counted as cash.
-        if ((v.payment_mode ?? '').toLowerCase() === 'upi') upi += v.fee;
-        else cash += v.fee;
+        if ((v.payment_mode ?? '').toLowerCase() === 'upi') upi += rowTotal;
+        else cash += rowTotal;
       } else {
-        pending += v.fee;
+        pending += rowTotal;
       }
       if (v.status === 'completed') completed += 1;
       const docName = doctors.find(d => d.id === v.doctor_id)?.name ?? 'Unassigned';
       const agg = byDoctor.get(docName) ?? { visits: 0, collected: 0 };
       agg.visits += 1;
-      if (v.paid) agg.collected += v.fee;
+      if (v.paid) agg.collected += rowTotal;
       byDoctor.set(docName, agg);
       const day = v.visit_date ?? '';
       byDay.set(day, (byDay.get(day) ?? 0) + 1);
@@ -347,6 +371,8 @@ export default function ClinicOSPro() {
       upi,
       pending,
       completed,
+      medicinesTotal,
+      consultationOnly: collected - medicinesTotal,
       byDoctor: [...byDoctor.entries()]
         .map(([name, v]) => ({ name, ...v }))
         .sort((a, b) => b.visits - a.visits),
@@ -389,6 +415,12 @@ export default function ClinicOSPro() {
     notes: ''
   });
   const [rxInput, setRxInput] = useState({ medicine: '', dosage: '1-0-1', days: '5 days' });
+  /**
+   * The medicine counter's line: drug, quantity, rate, batch. The doctor fills
+   * it while prescribing (they are the one who knows the course), the desk can
+   * adjust the rate. Only ever appended to a visit — never invented.
+   */
+  const [medInput, setMedInput] = useState({ name: '', qty: '1', unitPrice: '', batch: '' });
   const [newExpense, setNewExpense] = useState({ title: '', amount: '', category: 'Clinic' });
   const [newDoc, setNewDoc] = useState({
     name: '', specialty: '', qualification: '', regNo: '', council: '',
@@ -459,6 +491,10 @@ export default function ClinicOSPro() {
     diagnosis: v.diagnosis ?? '',
     allergies: v.allergies ?? '',
     rx: rxFromRow(v.rx),
+    medicines: medicinesFromRow(v.medicines).map(m => ({
+      name: m.name, qty: m.qty, unitPrice: m.unit_price, batch: m.batch ?? '',
+    })),
+    medicineTotal: v.medicine_total ?? 0,
     labs: labsFromRow(v.labs),
     followUp: v.follow_up ?? '',
     followUpDate: v.follow_up_date ?? '',
@@ -783,6 +819,13 @@ export default function ClinicOSPro() {
     if (updates.diagnosis !== undefined) patch.diagnosis = updates.diagnosis;
     if (updates.allergies !== undefined) patch.allergies = updates.allergies;
     if (updates.rx !== undefined) patch.rx = updates.rx;
+    if (updates.medicines !== undefined) {
+      patch.medicines = updates.medicines;
+      patch.medicine_total = updates.medicines.reduce(
+        (sum, m) => sum + Math.round(m.qty * m.unitPrice),
+        0
+      );
+    }
     if (updates.labs !== undefined) patch.labs = updates.labs;
     if (updates.followUp !== undefined) patch.follow_up = updates.followUp;
     if (updates.followUpDate !== undefined) patch.follow_up_date = updates.followUpDate || null;
@@ -1020,7 +1063,15 @@ export default function ClinicOSPro() {
   };
 
 
-  const totalCollected = visits.filter(v => v.paid).reduce((s, v) => s + v.fee, 0);
+  /**
+   * What the patient owes on a visit: the consultation fee plus whatever the
+   * clinic handed them in medicines. A clinic that dispenses nothing has
+   * medicineTotal = 0 on every row, so these figures are unchanged for it.
+   * Declared first — the totals below run during render and would hit the
+   * temporal dead zone if this came later.
+   */
+  const visitTotal = (v: Visit) => v.fee + v.medicineTotal;
+  const totalCollected = visits.filter(v => v.paid).reduce((s, v) => s + visitTotal(v), 0);
   /**
    * Patients registered since the 1st — the "is the clinic growing?" number an
    * owner asks without opening the monthly report.
@@ -1031,9 +1082,11 @@ export default function ClinicOSPro() {
     return patients.filter(p => p.created_at && new Date(p.created_at) >= first).length;
   }, [patients]);
 
-  const cashTotal = visits.filter(v => v.paid && v.paymentMode === 'Cash').reduce((s, v) => s + v.fee, 0);
-  const upiTotal = visits.filter(v => v.paid && v.paymentMode === 'UPI').reduce((s, v) => s + v.fee, 0);
-  const pendingTotal = visits.filter(v => !v.paid).reduce((s, v) => s + v.fee, 0);
+  const cashTotal = visits.filter(v => v.paid && v.paymentMode === 'Cash').reduce((s, v) => s + visitTotal(v), 0);
+  const upiTotal = visits.filter(v => v.paid && v.paymentMode === 'UPI').reduce((s, v) => s + visitTotal(v), 0);
+  const pendingTotal = visits.filter(v => !v.paid).reduce((s, v) => s + visitTotal(v), 0);
+  /** Medicines dispensed today, split out of the collection on purpose. */
+  const medicineToday = visits.reduce((s, v) => s + v.medicineTotal, 0);
   const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
 
   const filteredVisits = visits.filter(v => {
@@ -1631,7 +1684,14 @@ export default function ClinicOSPro() {
                     <span className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg"><IndianRupee className="w-4 h-4" /></span>
                   </div>
                   <div className="text-3xl font-bold mt-2 text-slate-900">₹{totalCollected}</div>
-                  <div className="text-xs text-slate-500 mt-1.5">Cash ₹{cashTotal} · UPI ₹{upiTotal}</div>
+                  <div className="text-xs text-slate-500 mt-1.5">
+                    Cash ₹{cashTotal} · UPI ₹{upiTotal}
+                    {medicineToday > 0 && (
+                      <span className="block text-emerald-600 font-medium">
+                        includes ₹{medicineToday} for medicines
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {isOwner && (<>
@@ -1673,7 +1733,10 @@ export default function ClinicOSPro() {
                   </button>
                   <button
                     onClick={() => {
-                      const summary = `*${clinic.name} - Daily Closing Report*\nDate: ${new Date().toLocaleDateString('en-IN')}\nTotal Patients: ${visits.length}\nGross Collection: ₹${totalCollected} (Cash: ₹${cashTotal} | UPI: ₹${upiTotal})\nExpenses: ₹${totalExpenses}\n*Net Profit: ₹${totalCollected - totalExpenses}*\nPending Fees: ₹${pendingTotal}`;
+                      const medLine = medicineToday > 0
+                        ? `\nOf which medicines: ₹${medicineToday}`
+                        : '';
+                      const summary = `*${clinic.name} - Daily Closing Report*\nDate: ${new Date().toLocaleDateString('en-IN')}\nTotal Patients: ${visits.length}\nGross Collection: ₹${totalCollected} (Cash: ₹${cashTotal} | UPI: ₹${upiTotal})${medLine}\nExpenses: ₹${totalExpenses}\n*Net Profit: ₹${totalCollected - totalExpenses}*\nPending Fees: ₹${pendingTotal}`;
                       window.open(`https://wa.me/?text=${encodeURIComponent(summary)}`, '_blank');
                     }}
                     className="mt-1.5 w-full py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition"
@@ -2218,6 +2281,131 @@ export default function ClinicOSPro() {
                           </div>
                         </section>
 
+                        {/* ---- Medicines dispensed here ----
+                            The paper slip says what was prescribed. This section
+                            says what the clinic actually handed over and what it
+                            costs — the second half of the bill, and the record
+                            Schedule K asks a dispensing doctor to keep. Empty
+                            for a clinic with no pharmacy, so nothing changes
+                            for those. */}
+                        <section>
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                            4b · Medicines given today
+                            {selectedVisit.medicineTotal > 0 && (
+                              <span className="ml-2 normal-case tracking-normal text-emerald-600 font-semibold">
+                                ₹{selectedVisit.medicineTotal}
+                              </span>
+                            )}
+                          </h3>
+
+                          {selectedVisit.medicines.length > 0 && (
+                            <div className="space-y-1.5 mb-2">
+                              {selectedVisit.medicines.map((m, idx) => (
+                                <div key={idx} className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-lg text-sm border border-slate-200">
+                                  <span className="min-w-0 truncate">
+                                    <strong>{m.name}</strong>
+                                    <span className="text-slate-500">
+                                      {' '}· {m.qty} × ₹{m.unitPrice}
+                                      {m.batch ? ` · batch ${m.batch}` : ''}
+                                    </span>
+                                  </span>
+                                  <span className="flex items-center gap-2 shrink-0">
+                                    <span className="font-semibold text-slate-900">
+                                      ₹{Math.round(m.qty * m.unitPrice)}
+                                    </span>
+                                    <button
+                                      onClick={() => {
+                                        if (!selectedVisit) return;
+                                        updateVisit(selectedVisit.id, {
+                                          medicines: selectedVisit.medicines.filter((_, i) => i !== idx),
+                                        });
+                                      }}
+                                      className="text-slate-400 hover:text-rose-600"
+                                      aria-label={`Remove ${m.name}`}
+                                    >
+                                      <X className="w-4 h-4" />
+                                    </button>
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              placeholder="Medicine"
+                              value={medInput.name}
+                              onChange={e => setMedInput({ ...medInput, name: e.target.value })}
+                              className="col-span-2 w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                            />
+                            <label className="block">
+                              <span className="block text-[11px] font-medium text-slate-500 mb-1">Quantity</span>
+                              <input
+                                type="number"
+                                min={1}
+                                value={medInput.qty}
+                                onChange={e => setMedInput({ ...medInput, qty: e.target.value })}
+                                className="w-full px-2 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="block text-[11px] font-medium text-slate-500 mb-1">Rate per unit (₹)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="0"
+                                value={medInput.unitPrice}
+                                onChange={e => setMedInput({ ...medInput, unitPrice: e.target.value })}
+                                className="w-full px-2 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              />
+                            </label>
+                            <label className="block col-span-2">
+                              <span className="block text-[11px] font-medium text-slate-500 mb-1">
+                                Batch (needed for the dispensing register)
+                              </span>
+                              <input
+                                placeholder="Optional"
+                                value={medInput.batch}
+                                onChange={e => setMedInput({ ...medInput, batch: e.target.value })}
+                                className="w-full px-2 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+                              />
+                            </label>
+                            <button
+                              onClick={() => {
+                                if (!selectedVisit) return;
+                                const qty = Number(medInput.qty);
+                                const rate = Number(medInput.unitPrice);
+                                if (!medInput.name.trim() || !Number.isFinite(qty) || qty <= 0) {
+                                  notify('A medicine name and a quantity above 0 are needed.');
+                                  return;
+                                }
+                                if (!Number.isFinite(rate) || rate < 0) {
+                                  notify('The rate must be 0 or more. Enter 0 if it is given free.');
+                                  return;
+                                }
+                                updateVisit(selectedVisit.id, {
+                                  medicines: [
+                                    ...selectedVisit.medicines,
+                                    {
+                                      name: medInput.name.trim(),
+                                      qty,
+                                      unitPrice: Math.round(rate),
+                                      batch: medInput.batch.trim(),
+                                    },
+                                  ],
+                                });
+                                setMedInput({ name: '', qty: '1', unitPrice: '', batch: '' });
+                              }}
+                              className="col-span-2 py-2 bg-slate-900 text-white rounded-lg text-sm font-semibold"
+                            >
+                              Add medicine to bill
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-1.5">
+                            Leave this empty if the patient buys medicines outside. Nothing is added to the bill.
+                          </p>
+                        </section>
+
                         {/* ---- Investigations ---- */}
                         <section>
                           <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Investigations</h3>
@@ -2425,7 +2613,8 @@ export default function ClinicOSPro() {
                                           guardianIdSeen: false,
                                           notes: a.note,
                                           complaint: '', diagnosis: '', allergies: '',
-                                          rx: [], labs: [], followUp: '', followUpDate: '',
+                                          rx: [], medicines: [], medicineTotal: 0,
+                                          labs: [], followUp: '', followUpDate: '',
                                           date: a.scheduled_date, history: [],
                                         },
                                         'appointment-confirmed'
@@ -2859,6 +3048,10 @@ export default function ClinicOSPro() {
                       lines.push(`Cash,${report.cash}`);
                       lines.push(`UPI,${report.upi}`);
                       lines.push(`Pending,${report.pending}`);
+                      if (report.medicinesTotal > 0) {
+                        lines.push(`  of which consultation fees,${report.consultationOnly}`);
+                        lines.push(`  of which medicines,${report.medicinesTotal}`);
+                      }
                       lines.push(`Clinic expenses,${reportExpenses.total}`);
                       lines.push(`Net profit,${report.collected - reportExpenses.total}`);
                       lines.push('');
@@ -2888,7 +3081,14 @@ export default function ClinicOSPro() {
                     <span className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg"><IndianRupee className="w-4 h-4" /></span>
                   </div>
                   <div className="text-3xl font-bold mt-2 text-slate-900">₹{report.collected}</div>
-                  <div className="text-xs text-slate-500 mt-1.5">Cash ₹{report.cash} · UPI ₹{report.upi}</div>
+                  <div className="text-xs text-slate-500 mt-1.5">
+                    Cash ₹{report.cash} · UPI ₹{report.upi}
+                    {report.medicinesTotal > 0 && (
+                      <span className="block text-emerald-600 font-medium">
+                        fees ₹{report.consultationOnly} · medicines ₹{report.medicinesTotal}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
@@ -3006,7 +3206,14 @@ export default function ClinicOSPro() {
                           </span>
                         </td>
                         <td className="p-4 text-slate-700">{doctors.find(d => d.id === v.doctorId)?.name || '—'}</td>
-                        <td className="p-4 font-semibold text-slate-900">₹{v.fee}</td>
+                        <td className="p-4 font-semibold text-slate-900">
+                          ₹{visitTotal(v)}
+                          {v.medicineTotal > 0 && (
+                            <span className="block text-[11px] font-normal text-slate-500">
+                              fee ₹{v.fee} + medicines ₹{v.medicineTotal}
+                            </span>
+                          )}
+                        </td>
                         <td className="p-4">
                           <button
                             onClick={() => updateVisit(v.id, { paid: !v.paid, paymentMode: !v.paid ? 'Cash' : 'Pending' })}
